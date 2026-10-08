@@ -65,8 +65,7 @@ public class GrpcTasksServiceTests
                                                                   .AddHttpClient()
                                                                   .AddTransient<ICancelledTaskNotifier, HttpCancelledTaskNotifier>()
                                                                   .AddGrpc(options => options.Interceptors.Add<ExceptionInterceptor>()),
-                                          builder => builder.UseRouting()
-                                                            .UseAuthorization(),
+                                          builder => builder.UseRouting(),
                                           builder => builder.MapGrpcService<GrpcTasksService>(),
                                           true);
 
@@ -120,8 +119,7 @@ public class GrpcTasksServiceTests
                                                                         .AddHttpClient()
                                                                         .AddTransient<ICancelledTaskNotifier, HttpCancelledTaskNotifier>()
                                                                         .AddGrpc(options => options.Interceptors.Add<ExceptionInterceptor>()),
-                                                builder => builder.UseRouting()
-                                                                  .UseAuthorization(),
+                                                builder => builder.UseRouting(),
                                                 builder =>
                                                 {
                                                   builder.MapGrpcService<GrpcTasksService>();
@@ -232,8 +230,7 @@ public class GrpcTasksServiceTests
                                                                         .AddHttpClient()
                                                                         .AddTransient<ICancelledTaskNotifier, HttpCancelledTaskNotifier>()
                                                                         .AddGrpc(options => options.Interceptors.Add<ExceptionInterceptor>()),
-                                                builder => builder.UseRouting()
-                                                                  .UseAuthorization(),
+                                                builder => builder.UseRouting(),
                                                 builder =>
                                                 {
                                                   builder.MapGrpcService<GrpcTasksService>();
@@ -294,8 +291,7 @@ public class GrpcTasksServiceTests
                                                                         .AddHttpClient()
                                                                         .AddTransient<ICancelledTaskNotifier, HttpCancelledTaskNotifier>()
                                                                         .AddGrpc(options => options.Interceptors.Add<ExceptionInterceptor>()),
-                                                builder => builder.UseRouting()
-                                                                  .UseAuthorization(),
+                                                builder => builder.UseRouting(),
                                                 builder =>
                                                 {
                                                   builder.MapGrpcService<GrpcTasksService>();
@@ -377,8 +373,7 @@ public class GrpcTasksServiceTests
                                                                         .AddHttpClient()
                                                                         .AddTransient<ICancelledTaskNotifier, HttpCancelledTaskNotifier>()
                                                                         .AddGrpc(options => options.Interceptors.Add<ExceptionInterceptor>()),
-                                                builder => builder.UseRouting()
-                                                                  .UseAuthorization(),
+                                                builder => builder.UseRouting(),
                                                 builder =>
                                                 {
                                                   builder.MapGrpcService<GrpcTasksService>();
@@ -493,8 +488,7 @@ public class GrpcTasksServiceTests
                                                                         .AddHttpClient()
                                                                         .AddTransient<ICancelledTaskNotifier, HttpCancelledTaskNotifier>()
                                                                         .AddGrpc(options => options.Interceptors.Add<ExceptionInterceptor>()),
-                                                builder => builder.UseRouting()
-                                                                  .UseAuthorization(),
+                                                builder => builder.UseRouting(),
                                                 builder =>
                                                 {
                                                   builder.MapGrpcService<GrpcTasksService>();
