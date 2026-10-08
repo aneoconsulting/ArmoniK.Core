@@ -74,6 +74,8 @@ public class SessionTable : ISessionTable
   /// <inheritdoc />
   public Task<string> SetSessionDataAsync(IEnumerable<string> partitionIds,
                                           TaskOptions         defaultOptions,
+                                          string?             owner,
+                                          IEnumerable<string> createdUnder,
                                           CancellationToken   cancellationToken = default)
   {
     var sessionId = uuidGenerator_.GenerateUuid()
@@ -81,7 +83,11 @@ public class SessionTable : ISessionTable
     var sessionData = new SessionData(sessionId,
                                       SessionStatus.Running,
                                       partitionIds.ToList(),
-                                      defaultOptions.Copy());
+                                      defaultOptions.Copy())
+                      {
+                        Owner        = owner,
+                        CreatedUnder = createdUnder.ToList(),
+                      };
 
     lock (lock_)
     {
