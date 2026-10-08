@@ -29,6 +29,9 @@ using ArmoniK.Core.Base.DataStructures;
 using ArmoniK.Core.Common.Auth;
 using ArmoniK.Core.Common.Auth.Authentication;
 using ArmoniK.Core.Common.DynamicLoading;
+using ArmoniK.Core.Common.Enforcement;
+using ArmoniK.Core.Common.gRPC;
+using ArmoniK.Core.Common.gRPC.Services;
 using ArmoniK.Core.Common.Injection;
 using ArmoniK.Core.Common.Injection.Options;
 using ArmoniK.Core.Common.Meter;
@@ -102,6 +105,14 @@ public static class Program
                          nameof(Components.ObjectStorageAdaptorSettings),
                          logger.GetLogger())
              .AddArmoniKControlPlane(builder.Configuration);
+
+      var authorizationEnabled = builder.Services.AddArmoniKAuthorization(builder.Configuration);
+
+      if (authorizationEnabled)
+      {
+        // After the exception interceptor, so that refusals are reported like other errors
+        builder.Services.AddGrpc(options => options.Interceptors.Add<AuthorizationInterceptor>());
+      }
 
       var otel = builder.Services.AddOpenTelemetry();
       otel.WithMetrics(opts => opts.SetResourceBuilder(ResourceBuilder.CreateDefault()
