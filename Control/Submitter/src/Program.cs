@@ -101,7 +101,8 @@ public static class Program
                          logger.GetLogger())
              .AddArmoniKControlPlane(builder.Configuration);
 
-      var authorizationEnabled = builder.Services.AddArmoniKAuthorization(builder.Configuration);
+      var authorizationEnabled = builder.Services.AddArmoniKAuthorization(builder.Configuration,
+                                                                                 logger.GetLogger());
 
       if (authorizationEnabled)
       {
