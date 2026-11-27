@@ -1309,6 +1309,59 @@ public sealed class TaskHandler : IAsyncDisposable
   }
 
   /// <summary>
+  ///   Move the outputs of the task into the cache, so that they can be used as dependencies of other tasks without
+  ///   fetching them from the object storage, and tell the queue where they are.
+  ///   Called only once the results are completed and their dependent tasks submitted: if that fails, the task is
+  ///   retried and a new attempt may complete the same results with other data, which the cache of this node must not
+  ///   hold. The outputs are moved rather than copied since the task folder is deleted at the end of the task.
+  /// </summary>
+  private void CacheOutputs()
+  {
+    if (cacheEvictionThreshold_ <= 0)
+    {
+      return;
+    }
+
+    var cached = new List<(string Id, long Size)>();
+    foreach (var id in agent_.CreatedResultIds)
+    {
+      // Move to a temporary file of the cache first, then rename it atomically: dependent tasks may already be reading
+      // the cache on this agent, and must never see a partially written file (a move across file systems is a copy)
+      var tmp = Path.Combine(cache_,
+                             $"{id}{uuidGenerator_.GenerateUuid().ToString()}.tmp");
+      try
+      {
+        var output = Path.Combine(folder_,
+                                  id);
+        var size = SizeOf(output);
+        File.Move(output,
+                  tmp);
+        if (FileExt.MoveOrDelete(tmp,
+                                 Path.Combine(cache_,
+                                              id)))
+        {
+          dataCacheMetrics_.Stored(size);
+        }
+
+        cached.Add((id, size));
+      }
+      catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+      {
+        // at this point, results are stored in the object storage, so it is not an issue if they are not moved to the cache, but we log it for debugging purposes
+        logger_.LogWarning(e,
+                           "Output {ResultId} was not stored in the cache",
+                           id);
+      }
+    }
+
+    // queues placing tasks next to their data learn which outputs are in the cache
+    if (cached.Count > 0)
+    {
+      messageHandler_.SetOutputs(cached);
+    }
+  }
+
+  /// <summary>
   ///   Post processing of the acquired task
   /// </summary>
   /// <returns>
@@ -1356,44 +1409,7 @@ public sealed class TaskHandler : IAsyncDisposable
         await agent_.CreateResultsAndSubmitChildTasksAsync(CancellationToken.None)
                     .ConfigureAwait(false);
 
-        // add outputs to cache so they can be used as dependencies for other tasks without having to fetch them from the object storage
-        if (cacheEvictionThreshold_ > 0)
-        {
-          var cached = new List<(string Id, long Size)>();
-          foreach (var id in agent_.CreatedResultIds)
-          {
-            // Copy to a temporary file first, then move it atomically into the cache:
-            // dependent tasks may already be reading the cache on this agent, and must never see a partially written file
-            var tmp = Path.Combine(cache_,
-                                   $"{id}{uuidGenerator_.GenerateUuid().ToString()}.tmp");
-            try
-            {
-              var output = Path.Combine(folder_,
-                                        id);
-              File.Copy(output,
-                        tmp);
-              FileExt.MoveOrDelete(tmp,
-                                   Path.Combine(cache_,
-                                                id));
-              var size = SizeOf(output);
-              dataCacheMetrics_.Stored(size);
-              cached.Add((id, size));
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-              // at this point, results are stored in the object storage, so it is not an issue if they are not copied to the cache, but we log it for debugging purposes
-              logger_.LogWarning(e,
-                                 "Output {ResultId} was not stored in the cache",
-                                 id);
-            }
-          }
-
-          // queues placing tasks next to their data learn which outputs are in the cache
-          if (cached.Count > 0)
-          {
-            messageHandler_.SetOutputs(cached);
-          }
-        }
+        CacheOutputs();
       }
 
       await submitter_.CompleteTaskAsync(taskData_,
