@@ -54,10 +54,14 @@ public interface IAgent : IDisposable
   ///   Create and populate results and submit child tasks after the parent task succeeds
   /// </summary>
   /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
+  /// <param name="resultsStored">
+  ///   Called once the results are stored and completed, before the tasks depending on them are submitted
+  /// </param>
   /// <returns>
   ///   Task representing the asynchronous execution of the method
   /// </returns>
-  Task CreateResultsAndSubmitChildTasksAsync(CancellationToken cancellationToken);
+  Task CreateResultsAndSubmitChildTasksAsync(CancellationToken cancellationToken,
+                                             Action?           resultsStored = null);
 
   /// <summary>
   ///   Get Common data from data storage as file in shared folder

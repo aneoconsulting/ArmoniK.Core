@@ -122,7 +122,8 @@ public sealed class Agent : IAgent
 
   /// <inheritdoc />
   /// <exception cref="ArmoniKException"></exception>
-  public async Task CreateResultsAndSubmitChildTasksAsync(CancellationToken cancellationToken)
+  public async Task CreateResultsAndSubmitChildTasksAsync(CancellationToken cancellationToken,
+                                                          Action?           resultsStored = null)
   {
     using var _ = logger_.BeginNamedScope(nameof(CreateResultsAndSubmitChildTasksAsync),
                                           ("taskId", taskData_.TaskId),
@@ -148,6 +149,8 @@ public sealed class Agent : IAgent
                                            taskData_.TaskId,
                                            cancellationToken)
                       .ConfigureAwait(false);
+
+    resultsStored?.Invoke();
 
     await TaskLifeCycleHelper.CreateTasks(taskTable_,
                                           resultTable_,

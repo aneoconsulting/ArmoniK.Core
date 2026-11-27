@@ -42,8 +42,12 @@ public class SimpleAgent(string token,
   public ICollection<string> CreatedResultIds
     => NotifiedResults.AsICollection();
 
-  public Task CreateResultsAndSubmitChildTasksAsync(CancellationToken cancellationToken)
-    => Task.CompletedTask;
+  public Task CreateResultsAndSubmitChildTasksAsync(CancellationToken cancellationToken,
+                                                    Action?           resultsStored = null)
+  {
+    resultsStored?.Invoke();
+    return Task.CompletedTask;
+  }
 
   public Task<string> GetCommonData(string            token,
                                     string            resultId,
