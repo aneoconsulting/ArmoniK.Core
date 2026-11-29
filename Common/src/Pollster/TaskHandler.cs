@@ -296,12 +296,25 @@ public sealed class TaskHandler : IAsyncDisposable
 
 
     var entries = new DirectoryInfo(cache_).EnumerateFiles()
-                                           .Select(f => new
-                                                        {
-                                                          f.FullName,
-                                                          Access = Math.Max(f.LastAccessTimeUtc.Ticks,
-                                                                            f.LastWriteTimeUtc.Ticks),
-                                                        })
+                                           .Select(f =>
+                                                   {
+                                                     try
+                                                     {
+                                                       return new
+                                                              {
+                                                                f.FullName,
+                                                                Access = Math.Max(f.LastAccessTimeUtc.Ticks,
+                                                                                  f.LastWriteTimeUtc.Ticks),
+                                                              };
+                                                     }
+                                                     catch (FileNotFoundException)
+                                                     {
+                                                       // Deleted since the enumeration, by the eviction of another agent sharing the cache for instance
+                                                       return null;
+                                                     }
+                                                   })
+                                           .Where(e => e is not null)
+                                           .Select(e => e!)
                                            .OrderBy(e => e.Access)
                                            .ToList();
 
