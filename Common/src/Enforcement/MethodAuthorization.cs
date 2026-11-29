@@ -61,8 +61,11 @@ public enum RuleKind
   /// <summary>Requires a credential only</summary>
   Credential,
 
-  /// <summary>Not supported while authorization is enabled</summary>
+  /// <summary>Not supported while authorization is enabled, the rule of any method missing from the table</summary>
   Unsupported,
+
+  /// <summary>Served without authentication nor authorization: the services outside the API, such as reflection</summary>
+  NoAuthorization,
 }
 
 /// <summary>
@@ -463,6 +466,12 @@ public static class MethodAuthorization
                                                                                                                      []),
                                                                                                   };
 
+  private static readonly MethodRule NoAuthorizationRule = new(RuleKind.NoAuthorization,
+                                                               []);
+
+  private static readonly MethodRule MissingRule = new(RuleKind.Unsupported,
+                                                       []);
+
   /// <summary>
   ///   Every rule, by service and method
   /// </summary>
@@ -481,26 +490,30 @@ public static class MethodAuthorization
   /// <summary>
   ///   The services outside the API, served without authorization: a service mapped later is unsupported until it gets rules
   /// </summary>
-  private static IReadOnlyList<Type> Unauthorized { get; } = [typeof(ReflectionServiceImpl)];
+  private static IReadOnlyList<Type> ServedWithoutAuthorization { get; } = [typeof(ReflectionServiceImpl)];
 
   /// <summary>
-  ///   The rule of a method
+  ///   The rule of a method. Every method has one: a method missing from the table is refused
   /// </summary>
   /// <param name="service">Name of the service class</param>
   /// <param name="method">Name of the method</param>
   /// <returns>
-  ///   The rule, null for a service served without authorization, <see cref="RuleKind.Unsupported" /> for any other
-  ///   method without rule
+  ///   The rule of the table; <see cref="RuleKind.NoAuthorization" /> for a service served without authorization;
+  ///   <see cref="RuleKind.Unsupported" />, which refuses the call, for any other method
   /// </returns>
-  public static MethodRule? For(string service,
-                                string method)
-    => RulesByMethod.TryGetValue((service, method),
-                                 out var rule)
-         ? rule
-         : Unauthorized.Any(type => type.Name == service)
-           ? null
-           : new MethodRule(RuleKind.Unsupported,
-                            []);
+  public static MethodRule For(string service,
+                               string method)
+  {
+    if (RulesByMethod.TryGetValue((service, method),
+                                  out var rule))
+    {
+      return rule;
+    }
+
+    return ServedWithoutAuthorization.Any(type => type.Name == service)
+             ? NoAuthorizationRule
+             : MissingRule;
+  }
 
   private static MethodRule Unsupported(string instead)
     => new(RuleKind.Unsupported,

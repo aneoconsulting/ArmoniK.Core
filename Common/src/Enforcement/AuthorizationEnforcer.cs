@@ -249,7 +249,9 @@ public class AuthorizationEnforcer
                                       context)
             .ConfigureAwait(false);
           return;
+        // NoAuthorization never reaches the enforcer, which then refuses it like a method missing from the table
         case RuleKind.Unsupported:
+        case RuleKind.NoAuthorization:
         default:
           audit_.Record(service,
                         method,
