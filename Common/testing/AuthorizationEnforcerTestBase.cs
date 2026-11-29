@@ -848,6 +848,54 @@ public class AuthorizationEnforcerTestBase
   }
 
   [Test]
+  public async Task ARefusalOfTheLookupsWaitsForTheSessionReadAndComesOutAsItIs()
+  {
+    if (RunTests)
+    {
+      var readEnded = false;
+
+      async IAsyncEnumerable<SessionData> SlowFaultyRead()
+      {
+        await System.Threading.Tasks.Task.Delay(TimeSpan.FromMilliseconds(200))
+                    .ConfigureAwait(false);
+        readEnded = true;
+        throw new InvalidOperationException("storage is down");
+#pragma warning disable CS0162 // Unreachable code detected: makes the local function an iterator
+        yield break;
+#pragma warning restore CS0162
+      }
+
+      var sessionTable = new Mock<ISessionTable>();
+      sessionTable.Setup(table => table.FindSessionsAsync(It.IsAny<Expression<Func<SessionData, bool>>>(),
+                                                          It.IsAny<Expression<Func<SessionData, SessionData>>>(),
+                                                          It.IsAny<CancellationToken>()))
+                  .Returns(SlowFaultyRead);
+      var enforcer = Enforcer(sessionTable.Object);
+      var context  = Context(Alice);
+      await Authenticate(enforcer,
+                         nameof(GrpcSubmitterService),
+                         nameof(GrpcSubmitterService.TryGetTaskOutput),
+                         context)
+        .ConfigureAwait(false);
+
+      // The task lookup refuses the request while the session read is still running, then fails
+      Assert.ThrowsAsync<TaskNotFoundException>(() => enforcer.AuthorizeAsync(nameof(GrpcSubmitterService),
+                                                                              nameof(GrpcSubmitterService.TryGetTaskOutput),
+                                                                              MethodAuthorization.Rules[(nameof(GrpcSubmitterService),
+                                                                                                         nameof(GrpcSubmitterService.TryGetTaskOutput))],
+                                                                              new TaskOutputRequest
+                                                                              {
+                                                                                Session = aliceSession_,
+                                                                                TaskId  = "missing",
+                                                                              },
+                                                                              context));
+      // The refusal came out once the read had ended, nothing being left running
+      Assert.That(readEnded,
+                  Is.True);
+    }
+  }
+
+  [Test]
   public async Task WaitingForAResultNeedsToReadTheTaskProducingIt()
   {
     if (RunTests)
