@@ -156,15 +156,25 @@ public class AuthorizationEnforcer
   /// <param name="service">Name of the service class</param>
   /// <param name="method">Name of the method</param>
   /// <param name="rule">Rule of the method</param>
-  /// <param name="request">The request, or its first message for a client streaming method</param>
+  /// <param name="request">
+  ///   The request, or the first message of a request stream; null for a stream whose rule does not read it
+  /// </param>
   /// <param name="context">Context of the call, where the decision leaves what handlers need</param>
   /// <exception cref="RpcException">The request is not allowed</exception>
+  /// <exception cref="ArgumentNullException">The rule reads the request and none was given</exception>
   public async Task AuthorizeAsync(string            service,
                                    string            method,
                                    MethodRule        rule,
-                                   object            request,
+                                   object?           request,
                                    ServerCallContext context)
   {
+    // So that the kinds below reading the request can take it as present
+    if (rule.ReadsRequest && request is null)
+    {
+      throw new ArgumentNullException(nameof(request),
+                                      $"The rule of {service}.{method} reads the request");
+    }
+
     var caller = Authenticated(service,
                                method,
                                context);
@@ -203,7 +213,7 @@ public class AuthorizationEnforcer
                                 caller,
                                 rule,
                                 engine,
-                                request,
+                                request!,
                                 context);
           return;
         case RuleKind.Partition:
@@ -212,7 +222,7 @@ public class AuthorizationEnforcer
                                   method,
                                   caller,
                                   rule,
-                                  request)
+                                  request!)
                             .Partition ?? "";
           Enforce(service,
                   method,
@@ -245,7 +255,7 @@ public class AuthorizationEnforcer
                                               method,
                                               caller,
                                               rule,
-                                              request),
+                                              request!),
                                       context)
             .ConfigureAwait(false);
           return;
@@ -413,7 +423,7 @@ public class AuthorizationEnforcer
                                          AuthenticatedCaller caller,
                                          MethodRule          rule,
                                          DecisionEngine      engine,
-                                         object              request,
+                                         object?             request,
                                          ServerCallContext   context)
   {
     var permission = rule.Permissions.Single();
@@ -455,7 +465,7 @@ public class AuthorizationEnforcer
       {
         // Tasks and results do not carry the fields of their session, so the sessions are resolved to ids first:
         // only those the request is confined to, when it names them
-        if (rule.ListedSessions?.Invoke(request) is
+        if (rule.ListedSessions?.Invoke(request!) is
             {
             } listed)
         {

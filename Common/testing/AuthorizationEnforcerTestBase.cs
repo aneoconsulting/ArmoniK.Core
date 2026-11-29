@@ -318,7 +318,7 @@ public class AuthorizationEnforcerTestBase
   private async Task<ServerCallContext> Authorize(string? subject,
                                                   string  service,
                                                   string  method,
-                                                  object  request)
+                                                  object? request)
   {
     var context = Context(subject);
     await Authenticate(enforcer_!,
@@ -1111,6 +1111,31 @@ public class AuthorizationEnforcerTestBase
                   Has.One.StartsWith("Authorization Invalid")
                      .And.Contains("UploadResultData")
                      .And.Contains("Message should be an Id"));
+    }
+  }
+
+  [Test]
+  public void ARuleReadingTheRequestIsNotDecidedWithoutIt()
+  {
+    if (RunTests)
+    {
+      Assert.ThrowsAsync<ArgumentNullException>(() => Authorize(Alice,
+                                                                nameof(GrpcSessionsService),
+                                                                nameof(GrpcSessionsService.GetSession),
+                                                                null));
+    }
+  }
+
+  [Test]
+  public void ARuleNotReadingTheRequestIsDecidedWithoutIt()
+  {
+    if (RunTests)
+    {
+      // As for a request stream whose rule does not read it, decided before the handler runs
+      Assert.DoesNotThrowAsync(() => Authorize(Alice,
+                                               nameof(GrpcVersionsService),
+                                               nameof(GrpcVersionsService.ListVersions),
+                                               null));
     }
   }
 
