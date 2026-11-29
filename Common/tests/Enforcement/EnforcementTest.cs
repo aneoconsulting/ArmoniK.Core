@@ -144,6 +144,20 @@ public class MethodAuthorizationTest
                    Is.Empty);
 
   [Test]
+  public void RulesDecidedOnTheRequestReadIt()
+    => Assert.That(MethodAuthorization.Rules.Where(pair => pair.Value.Kind is RuleKind.Session or RuleKind.Partition or RuleKind.SessionCreation &&
+                                                           !pair.Value.ReadsRequest)
+                                      .Select(pair => pair.Key),
+                   Is.Empty);
+
+  [Test]
+  public void RulesDecidedOnTheCallerAloneDoNotReadTheRequest()
+    => Assert.That(MethodAuthorization.Rules.Where(pair => pair.Value.Kind is RuleKind.Admission or RuleKind.Credential or RuleKind.Unsupported &&
+                                                           pair.Value.ReadsRequest)
+                                      .Select(pair => pair.Key),
+                   Is.Empty);
+
+  [Test]
   public void RulesRequiringAPermissionRequireOneOfTheCatalogue()
     => Assert.That(MethodAuthorization.Rules.Values.Where(rule => rule.Kind is RuleKind.Session or RuleKind.Partition or RuleKind.Listing or RuleKind.SessionCreation)
                                       .Where(rule => rule.Permissions.Count == 0 || rule.Permissions.Any(permission => !Permission.All.Contains(permission))),

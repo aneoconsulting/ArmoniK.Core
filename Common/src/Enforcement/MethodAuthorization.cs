@@ -158,7 +158,15 @@ public sealed record MethodRule(RuleKind                                        
                                 Func<object, (IReadOnlyCollection<string> Declared, string? TaskOptions)>? Creation       = null,
                                 Func<object, IReadOnlyCollection<string>?>?                                ListedSessions = null,
                                 bool                                                                       KeepsResults   = false,
-                                string?                                                                    Instead        = null);
+                                string?                                                                    Instead        = null)
+{
+  /// <summary>
+  ///   Whether deciding reads the request, so that a request stream is decided on its first message rather than before
+  ///   the handler runs
+  /// </summary>
+  public bool ReadsRequest
+    => Extract is not null || Creation is not null || ListedSessions is not null;
+}
 
 /// <summary>
 ///   The authorization rule of every method of the control plane

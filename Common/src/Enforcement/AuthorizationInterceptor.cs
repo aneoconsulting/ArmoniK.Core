@@ -103,8 +103,8 @@ public class AuthorizationInterceptor : Interceptor
       return requestStream;
     }
 
-    // What a session rule decides on is in the first message
-    if (rule.Kind == RuleKind.Session)
+    // A rule reading the request decides on the first message, whatever its kind
+    if (rule.ReadsRequest)
     {
       return new DecidingReader<TRequest>(requestStream,
                                           first => enforcer_.AuthorizeAsync(service,
@@ -118,10 +118,11 @@ public class AuthorizationInterceptor : Interceptor
                                                                             context));
     }
 
+    // Any other rule is decided before the handler runs, as for a unary call
     await enforcer_.AuthorizeAsync(service,
                                    method,
                                    rule,
-                                   new object(),
+                                   null,
                                    context)
                    .ConfigureAwait(false);
     return requestStream;
