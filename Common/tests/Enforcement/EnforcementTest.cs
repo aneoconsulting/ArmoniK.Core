@@ -102,14 +102,14 @@ public class MethodAuthorizationTest
   public void LegacyMethodsWithoutDecidableTargetsAreUnsupported(string method)
     => Assert.That(MethodAuthorization.For(nameof(GrpcSubmitterService),
                                            method)
-                                      ?.Kind,
+                                      .Kind,
                    Is.EqualTo(RuleKind.Unsupported));
 
   [Test]
   public void AnRpcWithoutRuleIsUnsupported()
     => Assert.That(MethodAuthorization.For(nameof(GrpcSubmitterService),
                                            "NotAnRpc")
-                                      ?.Kind,
+                                      .Kind,
                    Is.EqualTo(RuleKind.Unsupported));
 
   [Test]
@@ -119,16 +119,22 @@ public class MethodAuthorizationTest
                    Is.Empty);
 
   [Test]
-  public void AServiceOutsideTheApiHasNoRule()
+  public void AServiceOutsideTheApiIsServedWithoutAuthorization()
     => Assert.That(MethodAuthorization.For("ReflectionServiceImpl",
-                                           "ServerReflectionInfo"),
-                   Is.Null);
+                                           "ServerReflectionInfo")
+                                      .Kind,
+                   Is.EqualTo(RuleKind.NoAuthorization));
+
+  [Test]
+  public void OnlyTheServicesOutsideTheApiAreServedWithoutAuthorization()
+    => Assert.That(MethodAuthorization.Rules.Values.Where(rule => rule.Kind == RuleKind.NoAuthorization),
+                   Is.Empty);
 
   [Test]
   public void AnUnknownServiceIsUnsupported()
     => Assert.That(MethodAuthorization.For("GrpcFooService",
                                            "Foo")
-                                      ?.Kind,
+                                      .Kind,
                    Is.EqualTo(RuleKind.Unsupported));
 
   [Test]

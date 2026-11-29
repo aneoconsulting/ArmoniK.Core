@@ -96,14 +96,12 @@ public class AuthorizationInterceptor : Interceptor
   private async Task<IAsyncStreamReader<TRequest>> DecidingStreamAsync<TRequest>(IAsyncStreamReader<TRequest> requestStream,
                                                                                  ServerCallContext            context)
   {
-    var call = Rule(context);
+    var (service, method, rule) = Rule(context);
 
-    if (call is null)
+    if (rule.Kind == RuleKind.NoAuthorization)
     {
       return requestStream;
     }
-
-    var (service, method, rule) = call.Value;
 
     // What a session rule decides on is in the first message
     if (rule.Kind == RuleKind.Session)
@@ -132,14 +130,12 @@ public class AuthorizationInterceptor : Interceptor
   private async Task AuthorizeAsync(object            request,
                                     ServerCallContext context)
   {
-    var call = Rule(context);
+    var (service, method, rule) = Rule(context);
 
-    if (call is null)
+    if (rule.Kind == RuleKind.NoAuthorization)
     {
       return;
     }
-
-    var (service, method, rule) = call.Value;
 
     await enforcer_.AuthorizeAsync(service,
                                    method,
@@ -150,9 +146,11 @@ public class AuthorizationInterceptor : Interceptor
   }
 
   /// <summary>
-  ///   The rule of the call, null for a service served without authorization, such as reflection
+  ///   The rule of the call. Every method has one: a method missing from <see cref="MethodAuthorization" /> gets
+  ///   <see cref="RuleKind.Unsupported" />, which refuses it, and only the services served without authorization, such
+  ///   as reflection, get <see cref="RuleKind.NoAuthorization" />
   /// </summary>
-  private static (string Service, string Method, MethodRule Rule)? Rule(ServerCallContext context)
+  private static (string Service, string Method, MethodRule Rule) Rule(ServerCallContext context)
   {
     var metadata = context.GetHttpContext()
                           .GetEndpoint()
@@ -161,12 +159,8 @@ public class AuthorizationInterceptor : Interceptor
 
     var service = metadata.ServiceType.Name;
     var method  = metadata.Method.Name;
-    var rule = MethodAuthorization.For(service,
-                                       method);
-
-    return rule is null
-             ? null
-             : (service, method, rule);
+    return (service, method, MethodAuthorization.For(service,
+                                                     method));
   }
 
   /// <summary>

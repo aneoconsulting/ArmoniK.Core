@@ -58,13 +58,20 @@ public sealed class CallerAuthenticationMiddleware
   {
     var metadata = http.GetEndpoint()
                        ?.Metadata.GetMetadata<GrpcMethodMetadata>();
-    var rule = metadata is null
-                 ? null
-                 : MethodAuthorization.For(metadata.ServiceType.Name,
-                                           metadata.Method.Name);
 
-    // Not a gRPC method, or one served without authorization
-    if (rule is null)
+    // Not a gRPC method: health checks and other HTTP endpoints
+    if (metadata is null)
+    {
+      await next_(http)
+        .ConfigureAwait(false);
+      return;
+    }
+
+    // Every gRPC method has a rule, a method missing from the table being refused by the interceptor
+    var rule = MethodAuthorization.For(metadata.ServiceType.Name,
+                                       metadata.Method.Name);
+
+    if (rule.Kind == RuleKind.NoAuthorization)
     {
       await next_(http)
         .ConfigureAwait(false);
@@ -73,7 +80,7 @@ public sealed class CallerAuthenticationMiddleware
 
     try
     {
-      http.Items[AuthorizationEnforcer.CallerKey] = await enforcer.AuthenticateAsync(metadata!.ServiceType.Name,
+      http.Items[AuthorizationEnforcer.CallerKey] = await enforcer.AuthenticateAsync(metadata.ServiceType.Name,
                                                                                      metadata.Method.Name,
                                                                                      rule,
                                                                                      http)
