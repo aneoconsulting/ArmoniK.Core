@@ -282,7 +282,7 @@ public class MethodAuthorizationTest
                         },
        };
 
-  private static IReadOnlyCollection<string>? ListedTasks(params FilterField[][] branches)
+  private static RequestTargets? ListedTasks(params FilterField[][] branches)
   {
     var filters = new Filters();
     foreach (var branch in branches)
@@ -292,60 +292,110 @@ public class MethodAuthorizationTest
       filters.Or.Add(and);
     }
 
-    return MethodAuthorization.Rules[(nameof(GrpcTasksService), nameof(GrpcTasksService.ListTasks))].ListedSessions!(new ListTasksRequest
-                                                                                                                     {
-                                                                                                                       Filters = filters,
-                                                                                                                     });
+    return MethodAuthorization.Rules[(nameof(GrpcTasksService), nameof(GrpcTasksService.ListTasks))].ListedTargets!(new ListTasksRequest
+                                                                                                                    {
+                                                                                                                      Filters = filters,
+                                                                                                                    });
   }
 
+  private static RequestTargets? ListedResults(params Api.gRPC.V1.Results.FilterField[][] branches)
+  {
+    var filters = new Api.gRPC.V1.Results.Filters();
+    foreach (var branch in branches)
+    {
+      var and = new Api.gRPC.V1.Results.FiltersAnd();
+      and.And.AddRange(branch);
+      filters.Or.Add(and);
+    }
+
+    return MethodAuthorization.Rules[(nameof(GrpcResultsService), nameof(GrpcResultsService.ListResults))].ListedTargets!(new ListResultsRequest
+                                                                                                                          {
+                                                                                                                            Filters = filters,
+                                                                                                                          });
+  }
+
+  private static Api.gRPC.V1.Results.FilterField RawField(ResultRawEnumField field,
+                                                          string             value)
+    => new()
+       {
+         Field = new ResultField
+                 {
+                   ResultRawField = new ResultRawField
+                                    {
+                                      Field = field,
+                                    },
+                 },
+         FilterString = new FilterString
+                        {
+                          Value    = value,
+                          Operator = FilterStringOperator.Equal,
+                        },
+       };
+
   [Test]
-  public void AListingWithoutFilterReachesAnySession()
+  public void AListingWithoutFilterNamesNothing()
     => Assert.That(ListedTasks(),
                    Is.Null);
 
   [Test]
-  public void AListingRequiringASessionIsConfinedToIt()
-    => Assert.That(ListedTasks([
-                     SummaryField(TaskSummaryEnumField.TaskId,
-                                  "t1"),
-                     SummaryField(TaskSummaryEnumField.SessionId,
-                                  "s1"),
-                   ]),
-                   Is.EquivalentTo(new[]
-                                   {
-                                     "s1",
-                                   }));
+  public void ABranchNamingASessionAndATaskIsConfinedToTheSession()
+  {
+    var targets = ListedTasks([
+      SummaryField(TaskSummaryEnumField.TaskId,
+                   "t1"),
+      SummaryField(TaskSummaryEnumField.SessionId,
+                   "s1"),
+    ])!;
+
+    Assert.That(targets.ListedSessionIds,
+                Is.EquivalentTo(new[]
+                                {
+                                  "s1",
+                                }));
+    Assert.That(targets.TaskIds,
+                Is.Empty);
+  }
 
   [Test]
-  public void AListingIsConfinedToTheSessionsOfAllItsBranches()
+  public void AListingIsConfinedToWhatAllItsBranchesName()
+  {
+    var targets = ListedTasks([
+                                SummaryField(TaskSummaryEnumField.SessionId,
+                                             "s1"),
+                              ],
+                              [
+                                SummaryField(TaskSummaryEnumField.TaskId,
+                                             "t1"),
+                              ])!;
+
+    Assert.That(targets.ListedSessionIds,
+                Is.EquivalentTo(new[]
+                                {
+                                  "s1",
+                                }));
+    Assert.That(targets.TaskIds,
+                Is.EquivalentTo(new[]
+                                {
+                                  "t1",
+                                }));
+    Assert.That(targets.ResultIds,
+                Is.Empty);
+  }
+
+  [Test]
+  public void ABranchNamingNeitherSessionNorTaskNamesNothing()
     => Assert.That(ListedTasks([
                                  SummaryField(TaskSummaryEnumField.SessionId,
                                               "s1"),
                                ],
                                [
-                                 SummaryField(TaskSummaryEnumField.SessionId,
-                                              "s2"),
-                               ]),
-                   Is.EquivalentTo(new[]
-                                   {
-                                     "s1",
-                                     "s2",
-                                   }));
-
-  [Test]
-  public void ABranchWithoutSessionReachesAnySession()
-    => Assert.That(ListedTasks([
-                                 SummaryField(TaskSummaryEnumField.SessionId,
-                                              "s1"),
-                               ],
-                               [
-                                 SummaryField(TaskSummaryEnumField.TaskId,
+                                 SummaryField(TaskSummaryEnumField.InitialTaskId,
                                               "t1"),
                                ]),
                    Is.Null);
 
   [Test]
-  public void ASessionOtherThanEqualReachesAnySession()
+  public void ASessionOtherThanEqualNamesNothing()
     => Assert.That(ListedTasks([
                      SummaryField(TaskSummaryEnumField.SessionId,
                                   "s1",
@@ -354,7 +404,7 @@ public class MethodAuthorizationTest
                    Is.Null);
 
   [Test]
-  public void AConditionWithoutFieldReachesAnySession()
+  public void AConditionWithoutFieldNamesNothing()
     => Assert.That(ListedTasks([
                      new FilterField
                      {
@@ -368,76 +418,52 @@ public class MethodAuthorizationTest
                    Is.Null);
 
   [Test]
-  public void AResultConditionWithoutFieldReachesAnySession()
-  {
-    var filters = new Api.gRPC.V1.Results.Filters
-                  {
-                    Or =
-                    {
-                      new Api.gRPC.V1.Results.FiltersAnd
-                      {
-                        And =
-                        {
-                          new Api.gRPC.V1.Results.FilterField
-                          {
-                            FilterString = new FilterString
-                                           {
-                                             Value    = "s1",
-                                             Operator = FilterStringOperator.Equal,
-                                           },
-                          },
-                        },
-                      },
-                    },
-                  };
-
-    Assert.That(MethodAuthorization.Rules[(nameof(GrpcResultsService), nameof(GrpcResultsService.ListResults))].ListedSessions!(new ListResultsRequest
-                                                                                                                                {
-                                                                                                                                  Filters = filters,
-                                                                                                                                }),
-                Is.Null);
-  }
+  public void AResultConditionWithoutFieldNamesNothing()
+    => Assert.That(ListedResults([
+                     new Api.gRPC.V1.Results.FilterField
+                     {
+                       FilterString = new FilterString
+                                      {
+                                        Value    = "s1",
+                                        Operator = FilterStringOperator.Equal,
+                                      },
+                     },
+                   ]),
+                   Is.Null);
 
   [Test]
-  public void AResultListingRequiringASessionIsConfinedToIt()
+  public void AResultListingIsConfinedToTheSessionsAndResultsItNames()
   {
-    var filters = new Api.gRPC.V1.Results.Filters
-                  {
-                    Or =
-                    {
-                      new Api.gRPC.V1.Results.FiltersAnd
-                      {
-                        And =
-                        {
-                          new Api.gRPC.V1.Results.FilterField
-                          {
-                            Field = new ResultField
-                                    {
-                                      ResultRawField = new ResultRawField
-                                                       {
-                                                         Field = ResultRawEnumField.SessionId,
-                                                       },
-                                    },
-                            FilterString = new FilterString
-                                           {
-                                             Value    = "s1",
-                                             Operator = FilterStringOperator.Equal,
-                                           },
-                          },
-                        },
-                      },
-                    },
-                  };
+    var targets = ListedResults([
+                                  RawField(ResultRawEnumField.SessionId,
+                                           "s1"),
+                                ],
+                                [
+                                  RawField(ResultRawEnumField.ResultId,
+                                           "r1"),
+                                ])!;
 
-    Assert.That(MethodAuthorization.Rules[(nameof(GrpcResultsService), nameof(GrpcResultsService.ListResults))].ListedSessions!(new ListResultsRequest
-                                                                                                                                {
-                                                                                                                                  Filters = filters,
-                                                                                                                                }),
+    Assert.That(targets.ListedSessionIds,
                 Is.EquivalentTo(new[]
                                 {
                                   "s1",
                                 }));
+    Assert.That(targets.ResultIds,
+                Is.EquivalentTo(new[]
+                                {
+                                  "r1",
+                                }));
+    Assert.That(targets.TaskIds,
+                Is.Empty);
   }
+
+  [Test]
+  public void AResultBranchNamingAnotherFieldNamesNothing()
+    => Assert.That(ListedResults([
+                     RawField(ResultRawEnumField.OwnerTaskId,
+                              "t1"),
+                   ]),
+                   Is.Null);
 }
 
 [TestFixture(TestOf = typeof(AuthorizationConfiguration))]

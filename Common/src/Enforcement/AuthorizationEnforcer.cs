@@ -23,7 +23,6 @@ using System.Threading.Tasks;
 
 using ArmoniK.Core.Authorization;
 using ArmoniK.Core.Common.Exceptions;
-using ArmoniK.Core.Common.gRPC;
 using ArmoniK.Core.Common.Injection.Options;
 using ArmoniK.Core.Common.Storage;
 
@@ -441,7 +440,7 @@ public class AuthorizationEnforcer
     else if (engine.HoldsUnconditionally(caller.Caller,
                                          permission))
     {
-      // Held across the cluster: nothing to resolve, which also spares reading every visible session
+      // Held across the cluster: nothing to decide on
       filter = rule.Listing switch
                {
                  ListingTarget.Sessions                            => (Expression<Func<SessionData, bool>>)(_ => true),
@@ -452,42 +451,63 @@ public class AuthorizationEnforcer
                                                             "Unknown listing target"),
                };
     }
+    else if (rule.Listing == ListingTarget.Sessions)
+    {
+      // Sessions carry the fields conditions test: the condition is a filter of the listing
+      filter = engine.SessionPredicate(caller.Caller,
+                                       permission,
+                                       SessionDataFields.Fields);
+    }
     else
     {
-      var sessions = engine.SessionPredicate(caller.Caller,
-                                             permission,
-                                             SessionDataFields.Fields);
-      if (rule.Listing == ListingTarget.Sessions)
+      // Tasks and results do not carry the fields of their session: a listing is decided on the sessions its filter
+      // names, as a request naming them, so that its cost follows what it names rather than what the caller may see
+      var admission = engine.DecideAdmission(caller.Caller);
+      if (!admission.IsAllowed)
       {
-        filter = sessions;
+        Refuse(service,
+               method,
+               caller,
+               rule,
+               [],
+               admission.Reason.ToString(),
+               admission.Outcome);
+        throw new RpcException(new Status(StatusCode.NotFound,
+                                          "Not found"));
       }
-      else
-      {
-        // Tasks and results do not carry the fields of their session, so the sessions are resolved to ids first:
-        // only those the request is confined to, when it names them
-        if (rule.ListedSessions?.Invoke(request!) is
-            {
-            } listed)
-        {
-          var named = listed.ToList();
-          sessions = sessions.ExpressionAnd(session => named.Contains(session.SessionId));
-        }
 
-        var ids = await sessionTable_.FindSessionsAsync(sessions,
-                                                        session => session.SessionId,
-                                                        context.CancellationToken)
-                                     .ToListAsync(context.CancellationToken)
-                                     .ConfigureAwait(false);
-        // Applications are aggregated over tasks
-        filter = rule.Listing switch
-                 {
-                   ListingTarget.Results                             => (Expression<Func<Result, bool>>)(result => ids.Contains(result.SessionId)),
-                   ListingTarget.Tasks or ListingTarget.Applications => (Expression<Func<TaskData, bool>>)(task => ids.Contains(task.SessionId)),
-                   _ => throw new ArgumentOutOfRangeException(nameof(rule),
-                                                              rule.Listing,
-                                                              "Unknown listing target"),
-                 };
+      if (rule.ListedTargets?.Invoke(request!) is not
+          {
+          } targets)
+      {
+        Refuse(service,
+               method,
+               caller,
+               rule,
+               [],
+               "listing confined to no session",
+               DecisionOutcome.Forbidden);
+        throw new RpcException(new Status(StatusCode.PermissionDenied,
+                                          rule.Listing == ListingTarget.Applications
+                                            ? $"Listing applications requires {permission} across the cluster"
+                                            : $"Without {permission} across the cluster, every branch of the filter must require the session, or the {(rule.Listing == ListingTarget.Tasks ? "task" : "result")} id, to equal a value"));
       }
+
+      var sessionIds = (await DecideOnSessionsAsync(service,
+                                                    method,
+                                                    caller,
+                                                    rule,
+                                                    engine,
+                                                    targets,
+                                                    context)
+                          .ConfigureAwait(false)).ToList();
+
+      // The listing is restricted to the sessions decided on as well, whatever the handler makes of the filter
+      AuthorizationState.SetListingFilter(context,
+                                          rule.Listing == ListingTarget.Results
+                                            ? (Expression<Func<Result, bool>>)(result => sessionIds.Contains(result.SessionId))
+                                            : (Expression<Func<TaskData, bool>>)(task => sessionIds.Contains(task.SessionId)));
+      return;
     }
 
     Allow(service,
@@ -500,19 +520,25 @@ public class AuthorizationEnforcer
                                         filter);
   }
 
-  private async Task DecideOnSessionsAsync(string              service,
-                                           string              method,
-                                           AuthenticatedCaller caller,
-                                           MethodRule          rule,
-                                           DecisionEngine      engine,
-                                           RequestTargets      targets,
-                                           ServerCallContext   context)
+  /// <summary>
+  ///   Decide a request on the sessions it names, or those of the tasks and results it names, throwing when it is not
+  ///   allowed
+  /// </summary>
+  /// <returns>The sessions decided on, none for a request naming nothing</returns>
+  private async Task<IReadOnlyCollection<string>> DecideOnSessionsAsync(string              service,
+                                                                        string              method,
+                                                                        AuthenticatedCaller caller,
+                                                                        MethodRule          rule,
+                                                                        DecisionEngine      engine,
+                                                                        RequestTargets      targets,
+                                                                        ServerCallContext   context)
   {
     var cancellationToken = context.CancellationToken;
 
     // A request naming nothing acts on nothing and reveals nothing, as an empty list of tasks to cancel: allowed,
     // answered by the handler as without authorization. Ids that are all empty still name something, refused below.
-    if (targets.SessionId is null && targets.TaskIds.Count == 0 && targets.ResultIds.Count == 0 && targets.ReferencedResultIds.Count == 0)
+    if (targets.SessionId is null && targets.ListedSessionIds.Count == 0 && targets.TaskIds.Count == 0 && targets.ResultIds.Count == 0 &&
+        targets.ReferencedResultIds.Count                           == 0)
     {
       Allow(service,
             method,
@@ -520,7 +546,7 @@ public class AuthorizationEnforcer
             rule,
             [],
             []);
-      return;
+      return [];
     }
 
     async Task<List<SessionData>> ReadSessionsAsync(List<string> ids)
@@ -539,6 +565,8 @@ public class AuthorizationEnforcer
       {
         sessionIds.Add(targets.SessionId);
       }
+
+      sessionIds.UnionWith(targets.ListedSessionIds);
 
       if (targets.TaskIds.Count != 0)
       {
@@ -707,6 +735,7 @@ public class AuthorizationEnforcer
           decidedSessionIds,
           decisions.SelectMany(decision => decision.AllowingGrants)
                    .DistinctBy(grant => grant.Id));
+    return decidedSessionIds;
   }
 
   /// <summary>

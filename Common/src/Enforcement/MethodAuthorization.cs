@@ -52,7 +52,11 @@ public enum RuleKind
   /// <summary>Decided on one partition</summary>
   Partition,
 
-  /// <summary>Returns what the caller holds the permission on, filtered by its handler</summary>
+  /// <summary>
+  ///   Returns what the caller holds the permission on: sessions and partitions filtered by the handler, tasks and
+  ///   results decided on the sessions their filter names, and refused when it names none, unless the permission is held
+  ///   across the cluster
+  /// </summary>
   Listing,
 
   /// <summary>Requires a credential and a grant naming the caller or one of its roles</summary>
@@ -103,6 +107,11 @@ public sealed record RequestTargets(string?                     SessionId,
                                     IReadOnlyCollection<string> ReferencedResultIds,
                                     string?                     Partition = null)
 {
+  /// <summary>
+  ///   Sessions a listing names, each decided on, none constraining the tasks and results named next to them
+  /// </summary>
+  public IReadOnlyCollection<string> ListedSessionIds { get; init; } = [];
+
   /// <summary>A request naming one session</summary>
   public static RequestTargets OfSession(string sessionId)
     => new(sessionId,
@@ -126,6 +135,18 @@ public sealed record RequestTargets(string?                     SessionId,
            [],
            resultIds.ToList(),
            []);
+
+  /// <summary>A listing naming sessions, tasks and results, which its filter confines it to</summary>
+  public static RequestTargets OfListing(IEnumerable<string> sessionIds,
+                                         IEnumerable<string> taskIds,
+                                         IEnumerable<string> resultIds)
+    => new(null,
+           taskIds.ToList(),
+           resultIds.ToList(),
+           [])
+       {
+         ListedSessionIds = sessionIds.ToList(),
+       };
 }
 
 /// <summary>
@@ -142,9 +163,9 @@ public sealed record RequestTargets(string?                     SessionId,
 ///   Partitions declared and partition of the default task options, for
 ///   <see cref="RuleKind.SessionCreation" />
 /// </param>
-/// <param name="ListedSessions">
-///   Sessions the filter of the request confines a listing to, null when it reaches any session, for
-///   <see cref="RuleKind.Listing" />
+/// <param name="ListedTargets">
+///   Sessions, tasks or results the filter of the request confines a listing of tasks or results to, null when a
+///   branch of the filter names none of them, for <see cref="RuleKind.Listing" />
 /// </param>
 /// <param name="KeepsResults">
 ///   Whether the handler reads the results the request names, which the decision then reads whole and leaves to it
@@ -152,20 +173,20 @@ public sealed record RequestTargets(string?                     SessionId,
 /// <param name="Instead">What to call instead, for <see cref="RuleKind.Unsupported" /></param>
 public sealed record MethodRule(RuleKind                                                                   Kind,
                                 IReadOnlyList<Permission>                                                  Permissions,
-                                Func<object, RequestTargets>?                                              Extract        = null,
-                                ListingTarget                                                              Listing        = ListingTarget.Sessions,
-                                Precondition                                                               Precondition   = Precondition.None,
-                                Func<object, (IReadOnlyCollection<string> Declared, string? TaskOptions)>? Creation       = null,
-                                Func<object, IReadOnlyCollection<string>?>?                                ListedSessions = null,
-                                bool                                                                       KeepsResults   = false,
-                                string?                                                                    Instead        = null)
+                                Func<object, RequestTargets>?                                              Extract       = null,
+                                ListingTarget                                                              Listing       = ListingTarget.Sessions,
+                                Precondition                                                               Precondition  = Precondition.None,
+                                Func<object, (IReadOnlyCollection<string> Declared, string? TaskOptions)>? Creation      = null,
+                                Func<object, RequestTargets?>?                                             ListedTargets = null,
+                                bool                                                                       KeepsResults  = false,
+                                string?                                                                    Instead       = null)
 {
   /// <summary>
   ///   Whether deciding reads the request, so that a request stream is decided on its first message rather than before
   ///   the handler runs
   /// </summary>
   public bool ReadsRequest
-    => Extract is not null || Creation is not null || ListedSessions is not null;
+    => Extract is not null || Creation is not null || ListedTargets is not null;
 }
 
 /// <summary>
@@ -230,17 +251,17 @@ public static class MethodAuthorization
                                                                                                                                 Permission.TaskRead),
                                                                                                     [(nameof(GrpcTasksService), nameof(GrpcTasksService.ListTasks))] =
                                                                                                       Listing<ListTasksRequest>(ListingTarget.Tasks,
-                                                                                                                                r => ListedSessions(r.Filters),
+                                                                                                                                r => ListedTargets(r.Filters),
                                                                                                                                 Permission.TaskRead),
                                                                                                     [(nameof(GrpcTasksService),
                                                                                                       nameof(GrpcTasksService.ListTasksDetailed))] =
                                                                                                       Listing<ListTasksRequest>(ListingTarget.Tasks,
-                                                                                                                                r => ListedSessions(r.Filters),
+                                                                                                                                r => ListedTargets(r.Filters),
                                                                                                                                 Permission.TaskRead),
                                                                                                     [(nameof(GrpcTasksService),
                                                                                                       nameof(GrpcTasksService.CountTasksByStatus))] =
                                                                                                       Listing<CountTasksByStatusRequest>(ListingTarget.Tasks,
-                                                                                                                                         r => ListedSessions(r.Filters),
+                                                                                                                                         r => ListedTargets(r.Filters),
                                                                                                                                          Permission.TaskRead),
                                                                                                     [(nameof(GrpcTasksService), nameof(GrpcTasksService.GetResultIds))] =
                                                                                                       OnRequest<GetResultIdsRequest>(r => RequestTargets
@@ -290,7 +311,7 @@ public static class MethodAuthorization
                                                                                                     [(nameof(GrpcResultsService),
                                                                                                       nameof(GrpcResultsService.ListResults))] =
                                                                                                       Listing<ListResultsRequest>(ListingTarget.Results,
-                                                                                                                                  r => ListedSessions(r.Filters),
+                                                                                                                                  r => ListedTargets(r.Filters),
                                                                                                                                   Permission.DataRead),
                                                                                                     [(nameof(GrpcResultsService),
                                                                                                       nameof(GrpcResultsService.CreateResultsMetaData))] =
@@ -554,59 +575,102 @@ public static class MethodAuthorization
            [permission],
            Listing: target);
 
-  private static MethodRule Listing<TRequest>(ListingTarget                                target,
-                                              Func<TRequest, IReadOnlyCollection<string>?> listedSessions,
-                                              Permission                                   permission)
+  private static MethodRule Listing<TRequest>(ListingTarget                   target,
+                                              Func<TRequest, RequestTargets?> listedTargets,
+                                              Permission                      permission)
     => new(RuleKind.Listing,
            [permission],
            Listing: target,
-           ListedSessions: request => listedSessions((TRequest)request));
+           ListedTargets: request => listedTargets((TRequest)request));
 
-  /// <summary>Sessions a task filter confines a listing to, null when it reaches any session</summary>
-  private static IReadOnlyCollection<string>? ListedSessions(Filters? filters)
-    => ListedSessions(filters?.Or.Select(branch => branch.And.Where(field => field.Field?.FieldCase             == TaskField.FieldOneofCase.TaskSummaryField        &&
-                                                                             field.Field.TaskSummaryField.Field == TaskSummaryEnumField.SessionId                   &&
-                                                                             field.ValueConditionCase           == FilterField.ValueConditionOneofCase.FilterString &&
-                                                                             field.FilterString.Operator        == FilterStringOperator.Equal)
-                                                         .Select(field => field.FilterString.Value)));
+  /// <summary>Sessions or tasks a task filter confines a listing to, null when a branch names neither</summary>
+  private static RequestTargets? ListedTargets(Filters? filters)
+    => ListedTargets(filters?.Or.Select(branch => branch.And.Where(field => field.Field?.FieldCase      == TaskField.FieldOneofCase.TaskSummaryField        &&
+                                                                            field.ValueConditionCase    == FilterField.ValueConditionOneofCase.FilterString &&
+                                                                            field.FilterString.Operator == FilterStringOperator.Equal)
+                                                        .Select(field => field.Field.TaskSummaryField.Field switch
+                                                                         {
+                                                                           TaskSummaryEnumField.SessionId => (Named.Session, field.FilterString.Value),
+                                                                           TaskSummaryEnumField.TaskId    => (Named.Item, field.FilterString.Value),
+                                                                           _                              => (Named.Nothing, field.FilterString.Value),
+                                                                         })),
+                     true);
 
-  /// <summary>Sessions a result filter confines a listing to, null when it reaches any session</summary>
-  private static IReadOnlyCollection<string>? ListedSessions(Api.gRPC.V1.Results.Filters? filters)
-    => ListedSessions(filters?.Or.Select(branch => branch.And.Where(field => field.Field?.FieldCase           == ResultField.FieldOneofCase.ResultRawField &&
-                                                                             field.Field.ResultRawField.Field == ResultRawEnumField.SessionId              &&
-                                                                             field.ValueConditionCase == Api.gRPC.V1.Results.FilterField.ValueConditionOneofCase
-                                                                                                            .FilterString && field.FilterString.Operator ==
-                                                                             FilterStringOperator.Equal)
-                                                         .Select(field => field.FilterString.Value)));
+  /// <summary>Sessions or results a result filter confines a listing to, null when a branch names neither</summary>
+  private static RequestTargets? ListedTargets(Api.gRPC.V1.Results.Filters? filters)
+    => ListedTargets(filters?.Or.Select(branch => branch.And.Where(field => field.Field?.FieldCase == ResultField.FieldOneofCase.ResultRawField &&
+                                                                            field.ValueConditionCase == Api.gRPC.V1.Results.FilterField.ValueConditionOneofCase
+                                                                                                           .FilterString && field.FilterString.Operator ==
+                                                                            FilterStringOperator.Equal)
+                                                        .Select(field => field.Field.ResultRawField.Field switch
+                                                                         {
+                                                                           ResultRawEnumField.SessionId => (Named.Session, field.FilterString.Value),
+                                                                           ResultRawEnumField.ResultId  => (Named.Item, field.FilterString.Value),
+                                                                           _                            => (Named.Nothing, field.FilterString.Value),
+                                                                         })),
+                     false);
 
   /// <summary>
-  ///   Sessions a filter confines a listing to: a filter is an OR of branches, each an AND of conditions, so it
-  ///   is confined when every branch requires a session to equal a value
+  ///   What a filter confines a listing to: a filter is an OR of branches, each an AND of conditions, so it is confined
+  ///   when every branch requires its session, or the task or result listed, to equal a value
   /// </summary>
   /// <remarks>
-  ///   Every row the filter matches is in one of the sessions returned, so reading only those keeps the
-  ///   listing whole. A branch that requires two different sessions matches nothing: keeping one of them
-  ///   still covers it.
+  ///   Every row the filter matches is in one of the sessions named, or is one of the tasks or results named, so deciding
+  ///   on their sessions decides the whole listing. A branch requiring several values matches only what meets all of
+  ///   them: keeping one still covers it, the session preferably, which needs no lookup.
   /// </remarks>
-  /// <param name="branches">For each branch, the values its session must equal</param>
-  /// <returns>The sessions, null when a branch reaches any session or when there is no branch</returns>
-  private static HashSet<string>? ListedSessions(IEnumerable<IEnumerable<string>>? branches)
+  /// <param name="branches">For each branch, the conditions requiring a field to equal a value</param>
+  /// <param name="tasks">Whether the items listed are tasks, rather than results</param>
+  /// <returns>What the listing names, null when a branch names nothing or when there is no branch</returns>
+  private static RequestTargets? ListedTargets(IEnumerable<IEnumerable<(Named Field, string Value)>>? branches,
+                                               bool                                                   tasks)
   {
     var sessions = new HashSet<string>(StringComparer.Ordinal);
+    var items    = new HashSet<string>(StringComparer.Ordinal);
+    var any      = false;
     foreach (var branch in branches ?? [])
     {
-      var session = branch.Take(1)
-                          .ToList();
-      if (session.Count == 0)
+      var conditions = branch.ToList();
+      if (conditions.FirstOrDefault(condition => condition.Field == Named.Session) is (Named.Session, var session))
+      {
+        sessions.Add(session);
+      }
+      else if (conditions.FirstOrDefault(condition => condition.Field == Named.Item) is (Named.Item, var item))
+      {
+        items.Add(item);
+      }
+      else
       {
         return null;
       }
 
-      sessions.Add(session[0]);
+      any = true;
     }
 
-    return sessions.Count == 0
-             ? null
-             : sessions;
+    if (!any)
+    {
+      return null;
+    }
+
+    return RequestTargets.OfListing(sessions,
+                                    tasks
+                                      ? items
+                                      : [],
+                                    tasks
+                                      ? []
+                                      : items);
+  }
+
+  /// <summary>What a condition of a filter requires to equal a value</summary>
+  private enum Named
+  {
+    /// <summary>Neither the session nor the listed item</summary>
+    Nothing,
+
+    /// <summary>The session</summary>
+    Session,
+
+    /// <summary>The task or result listed</summary>
+    Item,
   }
 }
