@@ -45,7 +45,7 @@
     Remove this reference once MongoDB.Driver requires a patched version.
   -->
   <ItemGroup>
-    <PackageReference Include="SharpCompress" Version="0.50.8" />
+    <PackageReference Include="SharpCompress" Version="0.50.12" />
   </ItemGroup>
 
   <ItemGroup>
