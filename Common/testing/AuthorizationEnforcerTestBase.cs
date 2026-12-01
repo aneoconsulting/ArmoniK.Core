@@ -390,12 +390,81 @@ public class AuthorizationEnforcerTestBase
     }
   }
 
-  private async Task<(bool Alice, bool Other)> DataReferenceShown(string subject)
+  /// <summary>A result filter with one branch per condition, each requiring a field to equal a value</summary>
+  private static Filters ResultsNaming(params (ResultRawEnumField Field, string Value)[] branches)
+  {
+    var filters = new Filters();
+    foreach (var (field, value) in branches)
+    {
+      filters.Or.Add(new FiltersAnd
+                     {
+                       And =
+                       {
+                         new FilterField
+                         {
+                           Field = new ResultField
+                                   {
+                                     ResultRawField = new ResultRawField
+                                                      {
+                                                        Field = field,
+                                                      },
+                                   },
+                           FilterString = new FilterString
+                                          {
+                                            Value    = value,
+                                            Operator = FilterStringOperator.Equal,
+                                          },
+                         },
+                       },
+                     });
+    }
+
+    return filters;
+  }
+
+  /// <summary>A task filter with one branch per condition, each requiring a field to equal a value</summary>
+  private static Api.gRPC.V1.Tasks.Filters TasksNaming(params (TaskSummaryEnumField Field, string Value)[] branches)
+  {
+    var filters = new Api.gRPC.V1.Tasks.Filters();
+    foreach (var (field, value) in branches)
+    {
+      filters.Or.Add(new Api.gRPC.V1.Tasks.FiltersAnd
+                     {
+                       And =
+                       {
+                         new Api.gRPC.V1.Tasks.FilterField
+                         {
+                           Field = new TaskField
+                                   {
+                                     TaskSummaryField = new TaskSummaryField
+                                                        {
+                                                          Field = field,
+                                                        },
+                                   },
+                           FilterString = new FilterString
+                                          {
+                                            Value    = value,
+                                            Operator = FilterStringOperator.Equal,
+                                          },
+                         },
+                       },
+                     });
+    }
+
+    return filters;
+  }
+
+  private async Task<(bool Alice, bool Other)> DataReferenceShown(string          subject,
+                                                                  params string[] sessions)
   {
     var context = await Authorize(subject,
                                   nameof(GrpcResultsService),
                                   nameof(GrpcResultsService.ListResults),
-                                  new ListResultsRequest())
+                                  new ListResultsRequest
+                                  {
+                                    Filters = ResultsNaming(sessions.Select(session => (ResultRawEnumField.SessionId, session))
+                                                                    .ToArray()),
+                                  })
                     .ConfigureAwait(false);
     var shown = await context.DataReferenceShownAsync(SessionTable!,
                                                       [aliceSession_, otherSession_])
@@ -409,10 +478,13 @@ public class AuthorizationEnforcerTestBase
     if (RunTests)
     {
       // data:read only on the team sessions, data:download too on the other team sessions
-      Assert.That(await DataReferenceShown(Auditor)
+      Assert.That(await DataReferenceShown(Auditor,
+                                           aliceSession_,
+                                           otherSession_)
                     .ConfigureAwait(false),
                   Is.EqualTo((false, true)));
-      Assert.That(await DataReferenceShown(Lead)
+      Assert.That(await DataReferenceShown(Lead,
+                                           aliceSession_)
                     .ConfigureAwait(false),
                   Is.EqualTo((true, false)));
       Assert.That(await DataReferenceShown(Admin)
@@ -442,7 +514,8 @@ public class AuthorizationEnforcerTestBase
                                            NullLogger<GrpcResultsService>.Instance);
       var request = new ListResultsRequest
                     {
-                      Filters  = new Filters(),
+                      Filters = ResultsNaming((ResultRawEnumField.SessionId, aliceSession_),
+                                              (ResultRawEnumField.SessionId, otherSession_)),
                       PageSize = 10,
                     };
 
@@ -1411,32 +1484,26 @@ public class AuthorizationEnforcerTestBase
   }
 
   [Test]
-  public async Task ApplicationsAreListedOverTheTasksTheCallerMayRead()
+  public async Task ApplicationsAreListedOnlyWithThePermissionAcrossTheCluster()
   {
     if (RunTests)
     {
-      async Task<List<string>> Listed(string subject)
-      {
-        var context = await Authorize(subject,
-                                      nameof(GrpcApplicationsService),
-                                      nameof(GrpcApplicationsService.ListApplications),
-                                      new ListApplicationsRequest())
-                        .ConfigureAwait(false);
-        return await TaskTable!.FindTasksAsync(context.RestrictListing<TaskData>(_ => true),
-                                               task => task.TaskId)
-                               .ToListAsync()
-                               .ConfigureAwait(false);
-      }
+      Task<ServerCallContext> List(string subject)
+        => Authorize(subject,
+                     nameof(GrpcApplicationsService),
+                     nameof(GrpcApplicationsService.ListApplications),
+                     new ListApplicationsRequest());
 
-      // Under a condition, then across the cluster
-      Assert.That(await Listed(Lead)
-                    .ConfigureAwait(false),
-                  Is.EqualTo(new[]
-                             {
-                               "t-alice",
-                             }));
-      Assert.That(await Listed(Admin)
-                    .ConfigureAwait(false),
+      // Applications name no session: under a condition, they cannot be decided on
+      Assert.That(Assert.ThrowsAsync<RpcException>(() => List(Lead))!.StatusCode,
+                  Is.EqualTo(StatusCode.PermissionDenied));
+
+      var context = await List(Admin)
+                      .ConfigureAwait(false);
+      Assert.That(await TaskTable!.FindTasksAsync(context.RestrictListing<TaskData>(_ => true),
+                                                  task => task.TaskId)
+                                  .ToListAsync()
+                                  .ConfigureAwait(false),
                   Is.EquivalentTo(new[]
                                   {
                                     "t-alice",
@@ -1445,40 +1512,51 @@ public class AuthorizationEnforcerTestBase
     }
   }
 
+  private async Task<List<string>> ListedResults(string  subject,
+                                                 Filters filters)
+  {
+    var context = await Authorize(subject,
+                                  nameof(GrpcResultsService),
+                                  nameof(GrpcResultsService.ListResults),
+                                  new ListResultsRequest
+                                  {
+                                    Filters = filters,
+                                  })
+                    .ConfigureAwait(false);
+    // Without the filter of the request: what the decision left reaches only the sessions decided on
+    return await ResultTable!.GetResults(context.RestrictListing<Result>(_ => true),
+                                         result => result.ResultId)
+                             .ToListAsync()
+                             .ConfigureAwait(false);
+  }
+
   [Test]
-  public async Task ListingsReturnWhatTheCallerHoldsThePermissionOn()
+  public async Task AListingNamingNoSessionIsRefusedWithoutThePermissionAcrossTheCluster()
   {
     if (RunTests)
     {
-      async Task<List<string>> Listed(string subject)
+      foreach (var subject in new[]
+                              {
+                                Alice,
+                                Lead,
+                                Support,
+                              })
       {
-        var context = await Authorize(subject,
-                                      nameof(GrpcResultsService),
-                                      nameof(GrpcResultsService.ListResults),
-                                      new ListResultsRequest())
-                        .ConfigureAwait(false);
-        return await ResultTable!.GetResults(context.RestrictListing<Result>(_ => true),
-                                             result => result.ResultId)
-                                 .ToListAsync()
-                                 .ConfigureAwait(false);
+        Assert.That(Assert.ThrowsAsync<RpcException>(() => ListedResults(subject,
+                                                                         new Filters()))!.StatusCode,
+                    Is.EqualTo(StatusCode.PermissionDenied));
       }
 
-      Assert.That(await Listed(Alice)
-                    .ConfigureAwait(false),
-                  Is.EqualTo(new[]
-                             {
-                               "r-alice",
-                             }));
-      Assert.That(await Listed(Lead)
-                    .ConfigureAwait(false),
-                  Is.EqualTo(new[]
-                             {
-                               "r-alice",
-                             }));
-      Assert.That(await Listed(Support)
-                    .ConfigureAwait(false),
-                  Is.Empty);
-      Assert.That(await Listed(Admin)
+      Assert.That(audit_!.Messages.Count(message => message.Contains("confined to no session")),
+                  Is.EqualTo(3));
+
+      // A caller named by no grant is answered as for anything else
+      Assert.That(Assert.ThrowsAsync<RpcException>(() => ListedResults(Stranger,
+                                                                       new Filters()))!.StatusCode,
+                  Is.EqualTo(StatusCode.NotFound));
+
+      Assert.That(await ListedResults(Admin,
+                                      new Filters())
                     .ConfigureAwait(false),
                   Is.EquivalentTo(new[]
                                   {
@@ -1489,7 +1567,7 @@ public class AuthorizationEnforcerTestBase
   }
 
   [Test]
-  public async Task AListingNamingASessionResolvesOnlyThatSession()
+  public async Task AListingIsDecidedOnTheSessionsItNames()
   {
     if (RunTests)
     {
@@ -1504,58 +1582,89 @@ public class AuthorizationEnforcerTestBase
                         ])
                         .ConfigureAwait(false);
 
-      async Task<List<string>> Visible(string session)
-      {
-        var context = await Authorize(Alice,
-                                      nameof(GrpcResultsService),
-                                      nameof(GrpcResultsService.ListResults),
-                                      new ListResultsRequest
-                                      {
-                                        Filters = new Filters
-                                                  {
-                                                    Or =
-                                                    {
-                                                      new FiltersAnd
-                                                      {
-                                                        And =
-                                                        {
-                                                          new FilterField
-                                                          {
-                                                            Field = new ResultField
-                                                                    {
-                                                                      ResultRawField = new ResultRawField
-                                                                                       {
-                                                                                         Field = ResultRawEnumField.SessionId,
-                                                                                       },
-                                                                    },
-                                                            FilterString = new FilterString
-                                                                           {
-                                                                             Value    = session,
-                                                                             Operator = FilterStringOperator.Equal,
-                                                                           },
-                                                          },
-                                                        },
-                                                      },
-                                                    },
-                                                  },
-                                      })
-                        .ConfigureAwait(false);
-        // Without the filter of the request: what the decision left reaches only the session it names
-        return await ResultTable!.GetResults(context.RestrictListing<Result>(_ => true),
-                                             result => result.ResultId)
-                                 .ToListAsync()
-                                 .ConfigureAwait(false);
-      }
-
-      Assert.That(await Visible(aliceSession_)
+      // Restricted to the session named, other sessions of the caller included
+      Assert.That(await ListedResults(Alice,
+                                      ResultsNaming((ResultRawEnumField.SessionId, aliceSession_)))
                     .ConfigureAwait(false),
                   Is.EqualTo(new[]
                              {
                                "r-alice",
                              }));
-      Assert.That(await Visible(otherSession_)
+      Assert.That(await ListedResults(Alice,
+                                      ResultsNaming((ResultRawEnumField.SessionId, aliceSession_),
+                                                    (ResultRawEnumField.SessionId, secondSession)))
                     .ConfigureAwait(false),
-                  Is.Empty);
+                  Is.EquivalentTo(new[]
+                                  {
+                                    "r-alice",
+                                    "r-alice-2",
+                                  }));
+
+      // A session the caller cannot see is answered like a missing one, and refuses the whole listing
+      var invisible = Assert.ThrowsAsync<SessionNotFoundException>(() => ListedResults(Alice,
+                                                                                       ResultsNaming((ResultRawEnumField.SessionId, otherSession_))));
+      var missing = Assert.ThrowsAsync<SessionNotFoundException>(() => ListedResults(Alice,
+                                                                                     ResultsNaming((ResultRawEnumField.SessionId, "missing"))));
+      Assert.That(invisible!.Message,
+                  Is.EqualTo(missing!.Message));
+      Assert.ThrowsAsync<SessionNotFoundException>(() => ListedResults(Alice,
+                                                                       ResultsNaming((ResultRawEnumField.SessionId, aliceSession_),
+                                                                                     (ResultRawEnumField.SessionId, otherSession_))));
+    }
+  }
+
+  [Test]
+  public async Task AListingNamingResultsIsDecidedOnTheirSessions()
+  {
+    if (RunTests)
+    {
+      Assert.That(await ListedResults(Alice,
+                                      ResultsNaming((ResultRawEnumField.ResultId, "r-alice")))
+                    .ConfigureAwait(false),
+                  Is.EqualTo(new[]
+                             {
+                               "r-alice",
+                             }));
+      Assert.ThrowsAsync<ResultNotFoundException>(() => ListedResults(Alice,
+                                                                      ResultsNaming((ResultRawEnumField.ResultId, "r-other"))));
+      Assert.ThrowsAsync<ResultNotFoundException>(() => ListedResults(Alice,
+                                                                      ResultsNaming((ResultRawEnumField.ResultId, "missing"))));
+    }
+  }
+
+  [Test]
+  public async Task AListingNamingTasksIsDecidedOnTheirSessions()
+  {
+    if (RunTests)
+    {
+      Task<ServerCallContext> Count(string                    subject,
+                                    Api.gRPC.V1.Tasks.Filters filters)
+        => Authorize(subject,
+                     nameof(GrpcTasksService),
+                     nameof(GrpcTasksService.CountTasksByStatus),
+                     new CountTasksByStatusRequest
+                     {
+                       Filters = filters,
+                     });
+
+      var context = await Count(Alice,
+                                TasksNaming((TaskSummaryEnumField.TaskId, "t-alice")))
+                      .ConfigureAwait(false);
+      Assert.That(await TaskTable!.FindTasksAsync(context.RestrictListing<TaskData>(_ => true),
+                                                  task => task.TaskId)
+                                  .ToListAsync()
+                                  .ConfigureAwait(false),
+                  Is.EqualTo(new[]
+                             {
+                               "t-alice",
+                             }));
+      Assert.ThrowsAsync<TaskNotFoundException>(() => Count(Alice,
+                                                            TasksNaming((TaskSummaryEnumField.TaskId, "t-other"))));
+
+      // A session the caller sees without the permission of the listing is forbidden, not hidden
+      Assert.That(Assert.ThrowsAsync<RpcException>(() => Count(Canceller,
+                                                               TasksNaming((TaskSummaryEnumField.SessionId, aliceSession_))))!.StatusCode,
+                  Is.EqualTo(StatusCode.PermissionDenied));
     }
   }
 
