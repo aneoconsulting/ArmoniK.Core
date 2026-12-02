@@ -70,6 +70,7 @@ public sealed class TaskHandler : IAsyncDisposable
   private readonly CancellationTokenSource               earlyCts_;
   private readonly ExceptionManager                      exceptionManager_;
   private readonly string                                folder_;
+  private readonly DataCacheMetrics                      dataCacheMetrics_;
   private readonly FunctionExecutionMetrics<TaskHandler> functionExecutionMetrics_;
   private readonly HealthCheckRecord                     healthCheckRecord_;
   private readonly CancellationTokenSource               lateCts_;
@@ -124,6 +125,7 @@ public sealed class TaskHandler : IAsyncDisposable
   /// <param name="onDispose">The action to execute on disposal, given this handler.</param>
   /// <param name="exceptionManager">The exception manager for handling cancellation and errors.</param>
   /// <param name="functionExecutionMetrics">The metrics collector for function execution.</param>
+  /// <param name="dataCacheMetrics">The metrics of the data served by the cache or fetched from the object storage.</param>
   /// <param name="healthCheckRecord">The health check record for agent health monitoring.</param>
   /// <param name="uuidGenerator">Generator of UUIDs</param>
   /// <exception cref="ArgumentOutOfRangeException"></exception>
@@ -147,6 +149,7 @@ public sealed class TaskHandler : IAsyncDisposable
                      Action<TaskHandler>                   onDispose,
                      ExceptionManager                      exceptionManager,
                      FunctionExecutionMetrics<TaskHandler> functionExecutionMetrics,
+                     DataCacheMetrics                      dataCacheMetrics,
                      HealthCheckRecord                     healthCheckRecord,
                      [FromKeyedServices(UuidServiceKey.Monotonic)]
                      IUuidGenerator uuidGenerator)
@@ -167,6 +170,7 @@ public sealed class TaskHandler : IAsyncDisposable
     logger_                   = logger;
     onDispose_                = onDispose;
     functionExecutionMetrics_ = functionExecutionMetrics;
+    dataCacheMetrics_         = dataCacheMetrics;
     submitterOptions_         = submitterOptions;
     healthCheckRecord_        = healthCheckRecord;
     uuidGenerator_            = uuidGenerator;
@@ -277,6 +281,21 @@ public sealed class TaskHandler : IAsyncDisposable
     earlyCts_.Dispose();
   }
 
+  /// <summary>
+  ///   Size of a file for the metrics, 0 if it cannot be read.
+  /// </summary>
+  private static long SizeOf(string path)
+  {
+    try
+    {
+      return new FileInfo(path).Length;
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+    {
+      return 0;
+    }
+  }
+
   private bool IsEvictionNeeded()
   {
     var drive = new DriveInfo(Path.GetPathRoot(cache_)!);
@@ -299,6 +318,7 @@ public sealed class TaskHandler : IAsyncDisposable
                                            .Select(f => new
                                                         {
                                                           f.FullName,
+                                                          f.Length,
                                                           Access = Math.Max(f.LastAccessTimeUtc.Ticks,
                                                                             f.LastWriteTimeUtc.Ticks),
                                                         })
@@ -310,6 +330,7 @@ public sealed class TaskHandler : IAsyncDisposable
       try
       {
         File.Delete(entry.FullName);
+        dataCacheMetrics_.Evicted(entry.Length);
       }
       catch (Exception e) when (e is IOException or UnauthorizedAccessException)
       {
@@ -1050,12 +1071,15 @@ public sealed class TaskHandler : IAsyncDisposable
       {
         try
         {
+          var input = Path.Combine(folder_,
+                                   resultId);
           File.Copy(Path.Combine(cache_,
                                  resultId),
-                    Path.Combine(folder_,
-                                 resultId),
+                    input,
                     true);
           opaqueIds.Remove(resultId);
+          dataCacheMetrics_.Hit(resultId == taskData_.PayloadId,
+                                SizeOf(input));
         }
         catch (Exception e) when (e is FileNotFoundException or UnauthorizedAccessException)
         {
@@ -1069,10 +1093,22 @@ public sealed class TaskHandler : IAsyncDisposable
       // Prefetch data that are not in cache yet. Data that are already in cache will not be prefetched again, so we avoid unnecessary prefetching from the object storage.
       // We prefetch data in the folder_ and then copy them to cache_. This ensures that data are not evicted between the prefetching and the copy in the cache.
       // This way, if the same data are needed for another task, they will be in cache_ and we will avoid prefetching them again from the object storage.
+      var fetch = Stopwatch.StartNew();
       await dataPrefetcher_.PrefetchDataAsync(opaqueIds,
                                               folder_,
                                               earlyCts_.Token)
                            .ConfigureAwait(false);
+      if (opaqueIds.Count > 0)
+      {
+        dataCacheMetrics_.Fetched(fetch.ElapsedMilliseconds);
+        foreach (var resultId in opaqueIds.Keys)
+        {
+          dataCacheMetrics_.Miss(resultId == taskData_.PayloadId,
+                                 SizeOf(Path.Combine(folder_,
+                                                     resultId)));
+        }
+      }
+
       if (cacheEvictionThreshold_ > 0)
       {
         foreach (var resultId in opaqueIds.Keys)
@@ -1084,9 +1120,13 @@ public sealed class TaskHandler : IAsyncDisposable
             File.Copy(Path.Combine(folder_,
                                    resultId),
                       tmp);
-            FileExt.MoveOrDelete(tmp,
-                                 Path.Combine(cache_,
-                                              resultId));
+            var size = SizeOf(tmp);
+            if (FileExt.MoveOrDelete(tmp,
+                                     Path.Combine(cache_,
+                                                  resultId)))
+            {
+              dataCacheMetrics_.Stored(size);
+            }
           }
           catch (Exception e) when (e is IOException or UnauthorizedAccessException)
           {
@@ -1262,6 +1302,59 @@ public sealed class TaskHandler : IAsyncDisposable
   }
 
   /// <summary>
+  ///   Move the outputs of the task into the cache, so that they can be used as dependencies of other tasks without
+  ///   fetching them from the object storage, and tell the queue where they are.
+  ///   Called once the outputs are stored, before the tasks depending on them are submitted: these tasks find the
+  ///   outputs in the cache, and the queue can place them next to their data. The outputs are moved rather than copied
+  ///   since the task folder is deleted at the end of the task.
+  /// </summary>
+  private void CacheOutputs()
+  {
+    if (cacheEvictionThreshold_ <= 0)
+    {
+      return;
+    }
+
+    var cached = new List<(string Id, long Size)>();
+    foreach (var id in agent_.CreatedResultIds)
+    {
+      // Move to a temporary file of the cache first, then rename it atomically: dependent tasks may already be reading
+      // the cache on this agent, and must never see a partially written file (a move across file systems is a copy)
+      var tmp = Path.Combine(cache_,
+                             $"{id}{uuidGenerator_.GenerateUuid().ToString()}.tmp");
+      try
+      {
+        var output = Path.Combine(folder_,
+                                  id);
+        var size = SizeOf(output);
+        File.Move(output,
+                  tmp);
+        if (FileExt.MoveOrDelete(tmp,
+                                 Path.Combine(cache_,
+                                              id)))
+        {
+          dataCacheMetrics_.Stored(size);
+        }
+
+        cached.Add((id, size));
+      }
+      catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+      {
+        // at this point, results are stored in the object storage, so it is not an issue if they are not moved to the cache, but we log it for debugging purposes
+        logger_.LogWarning(e,
+                           "Output {ResultId} was not stored in the cache",
+                           id);
+      }
+    }
+
+    // queues placing tasks next to their data learn which outputs are in the cache
+    if (cached.Count > 0)
+    {
+      messageHandler_.SetOutputs(cached);
+    }
+  }
+
+  /// <summary>
   ///   Post processing of the acquired task
   /// </summary>
   /// <returns>
@@ -1306,36 +1399,9 @@ public sealed class TaskHandler : IAsyncDisposable
       if (output_.Status == OutputStatus.Success)
       {
         logger_.LogDebug("Complete processing of the request");
-        await agent_.CreateResultsAndSubmitChildTasksAsync(CancellationToken.None)
+        await agent_.CreateResultsAndSubmitChildTasksAsync(CancellationToken.None,
+                                                           CacheOutputs)
                     .ConfigureAwait(false);
-
-        // add outputs to cache so they can be used as dependencies for other tasks without having to fetch them from the object storage
-        if (cacheEvictionThreshold_ > 0)
-        {
-          foreach (var id in agent_.CreatedResultIds)
-          {
-            // Copy to a temporary file first, then move it atomically into the cache:
-            // dependent tasks may already be reading the cache on this agent, and must never see a partially written file
-            var tmp = Path.Combine(cache_,
-                                   $"{id}{uuidGenerator_.GenerateUuid().ToString()}.tmp");
-            try
-            {
-              File.Copy(Path.Combine(folder_,
-                                     id),
-                        tmp);
-              FileExt.MoveOrDelete(tmp,
-                                   Path.Combine(cache_,
-                                                id));
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-              // at this point, results are stored in the object storage, so it is not an issue if they are not copied to the cache, but we log it for debugging purposes
-              logger_.LogWarning(e,
-                                 "Output {ResultId} was not stored in the cache",
-                                 id);
-            }
-          }
-        }
       }
 
       await submitter_.CompleteTaskAsync(taskData_,
