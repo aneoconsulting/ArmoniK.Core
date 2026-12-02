@@ -448,6 +448,7 @@ ON CONFLICT (auth_id) DO NOTHING";
         builder.SslMode = SslMode.Require;
       }
 
+      ApplyServerCompatibilityMode(builder);
       return builder.ConnectionString;
     }
 
@@ -474,8 +475,16 @@ ON CONFLICT (auth_id) DO NOTHING";
       builder.Password = options.Password;
     }
 
+    ApplyServerCompatibilityMode(builder);
     return builder.ConnectionString;
   }
+
+  // NoTypeLoading skips the type loading query Npgsql sends on the first connection of each data source,
+  // a multi-statement query that some sharding poolers refuse. Npgsql then only knows the built-in
+  // types, which is all Core uses (text, bigint, boolean, timestamp, uuid, bytea, jsonb and their arrays).
+  // Remove it before using a PostgreSQL enum, composite, domain or extension type: it would fail at runtime.
+  private static void ApplyServerCompatibilityMode(NpgsqlConnectionStringBuilder builder)
+    => builder.ServerCompatibilityMode = ServerCompatibilityMode.NoTypeLoading;
 
   private static string BuildReplicationConnectionString(Options.PostgreSQL options)
   {
