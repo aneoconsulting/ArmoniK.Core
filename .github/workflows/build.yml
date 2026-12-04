@@ -13,9 +13,13 @@ on:
       - main
       - releases/*
 
+# A pull request is checked out from its head repository, which is a fork's
+# for a pull request from a fork. The commit, not the branch: a branch name
+# resolves when each checkout runs, so jobs could test different commits if
+# the branch moves during the run.
 env:
   REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
-  REFERENCE: ${{ github.head_ref || github.ref }}
+  REFERENCE: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
   versionning:
@@ -30,6 +34,14 @@ jobs:
         repository: ${{ env.REPOSITORY }}
         ref: ${{ env.REFERENCE }}
         fetch-depth: 0
+
+    # The checkout above is detached, and git-version reads the current branch
+    # to pick the version scheme (main, release or feature branch). Name the
+    # checked out commit after its branch without moving it.
+    - name: Restore the branch name
+      env:
+        BRANCH: ${{ github.head_ref || github.ref_name }}
+      run: git checkout -B "$BRANCH"
 
     - name: Generate Version
       id: genver
