@@ -519,6 +519,11 @@ public class Pollster : IInitializable
                                        "Worker unavailable");
           break;
         }
+        catch (OperationCanceledException) when (exceptionManager_.EarlyCancellationToken.IsCancellationRequested)
+        {
+          // The pollster is stopping: a pull or a processing step cancelled by the early token is not an error
+          break;
+        }
         catch (Exception e)
         {
           exceptionManager_.RecordError(logger_,

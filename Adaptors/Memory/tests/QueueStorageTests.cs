@@ -149,6 +149,22 @@ public class QueueStorageTests
                     });
   }
 
+  [TestCase(0)]
+  [TestCase(-1)]
+  public async Task PullOfNoMessageShouldReturnAtOnce(int nbMessages)
+  {
+    queue_ = new QueueStorage(LongPullWaitTime);
+
+    var pull = queue_.PullMessagesAsync("partition",
+                                        nbMessages)
+                     .ToListAsync()
+                     .AsTask();
+
+    Assert.That(await pull.WaitAsync(LongPullWaitTime / 2)
+                          .ConfigureAwait(false),
+                Is.Empty);
+  }
+
   [Test]
   public async Task PullShouldReturnAtMostTheRequestedNumberOfMessages()
   {

@@ -113,6 +113,12 @@ public class QueueStorage : IPullQueueStorage, IPushQueueStorage
   {
     cancellationToken.ThrowIfCancellationRequested();
 
+    // Nothing can be returned: do not wait, as the AMQP adapter does not
+    if (nbMessages <= 0)
+    {
+      yield break;
+    }
+
     var waited = Stopwatch.StartNew();
 
     List<MessageHandler> messages;
