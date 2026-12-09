@@ -17,6 +17,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -65,14 +66,9 @@ public class QueueStorage : IPullQueueStorage, IPushQueueStorage
 
   private readonly Lock lock_ = new();
 
-  private readonly Dictionary<string, PriorityQueue<QueuedMessage, (int priority, long order)>> partitions_ = new();
+  private readonly Dictionary<string, PartitionQueue> partitions_ = new();
 
   private readonly TimeSpan pullWaitTime_;
-
-  /// <summary>
-  ///   Completed when messages are put in the queue, then replaced. Used to wake up the pulls waiting on an empty queue.
-  /// </summary>
-  private TaskCompletionSource enqueued_ = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
   private long order_;
 
@@ -105,9 +101,11 @@ public class QueueStorage : IPullQueueStorage, IPushQueueStorage
 
   /// <inheritdoc />
   /// <remarks>
-  ///   When the queue of the partition is empty, the pull waits until messages are pushed or released, for at most the
-  ///   pull wait time, as other queues do: pollers calling it in a loop do not spin on an empty queue.
+  ///   When the queue of the partition is empty, the pull waits until messages are pushed or released in this partition,
+  ///   for at most the pull wait time, as other queues do: pollers calling it in a loop do not spin on an empty queue.
   ///   Messages pulled but not enumerated, when the enumeration stops early, are put back in the queue.
+  ///   As in the AMQP adapter, a cancelled token throws <see cref="OperationCanceledException" />, whether it is
+  ///   cancelled before the call or while waiting.
   /// </remarks>
   public async IAsyncEnumerable<IQueueMessageHandler> PullMessagesAsync(string                                     partitionId,
                                                                         int                                        nbMessages,
@@ -115,30 +113,32 @@ public class QueueStorage : IPullQueueStorage, IPushQueueStorage
   {
     cancellationToken.ThrowIfCancellationRequested();
 
-    var messages = TryDequeue(partitionId,
-                              nbMessages,
-                              out var enqueued);
+    var waited = Stopwatch.StartNew();
 
-    if (messages.Count == 0)
+    List<MessageHandler> messages;
+    while (true)
     {
+      messages = TryDequeue(partitionId,
+                            nbMessages,
+                            out var enqueued);
+
+      var remaining = pullWaitTime_ - waited.Elapsed;
+      if (messages.Count > 0 || remaining <= TimeSpan.Zero)
+      {
+        break;
+      }
+
       try
       {
-        await enqueued.WaitAsync(pullWaitTime_,
+        // Another pull can take the messages first: try again until the deadline
+        await enqueued.WaitAsync(remaining,
                                  cancellationToken)
                       .ConfigureAwait(false);
       }
       catch (TimeoutException)
       {
-        // No message pushed in time: the pull returns nothing
+        // No message pushed in time: the last attempt returns what is available, possibly nothing
       }
-      catch (OperationCanceledException)
-      {
-        yield break;
-      }
-
-      messages = TryDequeue(partitionId,
-                            nbMessages,
-                            out _);
     }
 
     var handedOut = 0;
@@ -152,12 +152,12 @@ public class QueueStorage : IPullQueueStorage, IPushQueueStorage
     }
     finally
     {
-      // Put back the messages that were not handed out, when the enumeration stops early
+      // Put back the messages that were not handed out, when the enumeration stops early.
+      // Their status is Waiting, so putting them back does not throw.
       for (var i = handedOut; i < messages.Count; i++)
       {
-        await messages[i]
-              .DisposeAsync()
-              .ConfigureAwait(false);
+        messages[i]
+          .Release();
       }
     }
   }
@@ -183,7 +183,11 @@ public class QueueStorage : IPullQueueStorage, IPushQueueStorage
                                   order));
       }
 
-      SignalEnqueued();
+      if (newMessages.Count > 0)
+      {
+        GetPartition(partitionId)
+          .SignalEnqueued();
+      }
     }
 
     return Task.CompletedTask;
@@ -194,7 +198,7 @@ public class QueueStorage : IPullQueueStorage, IPushQueueStorage
   /// </summary>
   /// <param name="partitionId">Partition of the messages</param>
   /// <param name="nbMessages">Maximal number of messages to take</param>
-  /// <param name="enqueued">Task completed when messages are put in the queue after this call</param>
+  /// <param name="enqueued">Task completed when messages are put in the queue of the partition after this call</param>
   /// <returns>
   ///   The handlers of the messages taken, possibly none
   /// </returns>
@@ -206,34 +210,42 @@ public class QueueStorage : IPullQueueStorage, IPushQueueStorage
 
     lock (lock_)
     {
-      if (partitions_.TryGetValue(partitionId,
-                                  out var queue))
+      var partition = GetPartition(partitionId);
+
+      while (messages.Count < nbMessages && partition.Messages.TryDequeue(out var message,
+                                                                          out _))
       {
-        while (messages.Count < nbMessages && queue.TryDequeue(out var message,
-                                                               out _))
-        {
-          messages.Add(new MessageHandler(this,
-                                          message)
-                       {
-                         ReceptionDateTime = DateTime.UtcNow,
-                       });
-        }
+        messages.Add(new MessageHandler(this,
+                                        message)
+                     {
+                       ReceptionDateTime = DateTime.UtcNow,
+                     });
       }
 
-      enqueued = enqueued_.Task;
+      enqueued = partition.Enqueued;
     }
 
     return messages;
   }
 
   /// <summary>
-  ///   Wake up the pulls waiting for messages. Must be called under the lock.
+  ///   Get the queue of a partition, creating it if needed. Must be called under the lock.
   /// </summary>
-  private void SignalEnqueued()
+  /// <param name="partitionId">Partition of the queue</param>
+  /// <returns>
+  ///   The queue of the partition
+  /// </returns>
+  private PartitionQueue GetPartition(string partitionId)
   {
-    var enqueued = enqueued_;
-    enqueued_ = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    enqueued.TrySetResult();
+    if (!partitions_.TryGetValue(partitionId,
+                                 out var partition))
+    {
+      partition = new PartitionQueue();
+      partitions_.Add(partitionId,
+                      partition);
+    }
+
+    return partition;
   }
 
   /// <summary>
@@ -241,20 +253,11 @@ public class QueueStorage : IPullQueueStorage, IPushQueueStorage
   /// </summary>
   /// <param name="message">Message to enqueue</param>
   private void Enqueue(QueuedMessage message)
-  {
-    if (!partitions_.TryGetValue(message.PartitionId,
-                                 out var queue))
-    {
-      queue = new PriorityQueue<QueuedMessage, (int priority, long order)>();
-      partitions_.Add(message.PartitionId,
-                      queue);
-    }
-
     // Lower elements are dequeued first: negate the priority so that the highest priority comes first,
     // then the lowest order, so that messages of the same priority come out in the order they were pushed.
-    queue.Enqueue(message,
-                  (-message.Priority, message.Order));
-  }
+    => GetPartition(message.PartitionId)
+       .Messages.Enqueue(message,
+                         (-message.Priority, message.Order));
 
   /// <summary>
   ///   Apply the status of a pulled message whose handler is disposed
@@ -273,7 +276,8 @@ public class QueueStorage : IPullQueueStorage, IPushQueueStorage
         case QueueMessageStatus.Failed:
           // Back at its place, at the front of the queue
           Enqueue(message);
-          SignalEnqueued();
+          GetPartition(message.PartitionId)
+            .SignalEnqueued();
           break;
         case QueueMessageStatus.Postponed:
           // Back at the end of the queue
@@ -281,7 +285,8 @@ public class QueueStorage : IPullQueueStorage, IPushQueueStorage
                   {
                     Order = ++order_,
                   });
-          SignalEnqueued();
+          GetPartition(message.PartitionId)
+            .SignalEnqueued();
           break;
         case QueueMessageStatus.Processed:
         case QueueMessageStatus.Cancelled:
@@ -292,6 +297,35 @@ public class QueueStorage : IPullQueueStorage, IPushQueueStorage
                                                 status,
                                                 $"Unknown {nameof(QueueMessageStatus)}");
       }
+    }
+  }
+
+  /// <summary>
+  ///   Queue of a partition
+  /// </summary>
+  private sealed class PartitionQueue
+  {
+    private TaskCompletionSource enqueued_ = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>
+    ///   Messages of the partition, by priority then order
+    /// </summary>
+    public PriorityQueue<QueuedMessage, (int priority, long order)> Messages { get; } = new();
+
+    /// <summary>
+    ///   Task completed when messages are next put in this queue. Used to wake up the pulls waiting on it.
+    /// </summary>
+    public Task Enqueued
+      => enqueued_.Task;
+
+    /// <summary>
+    ///   Wake up the pulls waiting for messages in this queue. Must be called under the lock.
+    /// </summary>
+    public void SignalEnqueued()
+    {
+      var enqueued = enqueued_;
+      enqueued_ = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+      enqueued.TrySetResult();
     }
   }
 
@@ -349,15 +383,36 @@ public class QueueStorage : IPullQueueStorage, IPushQueueStorage
     /// <inheritdoc />
     public ValueTask DisposeAsync()
     {
-      // A handler releases its message only once
+      Release();
+      return ValueTask.CompletedTask;
+    }
+
+    /// <summary>
+    ///   Apply the status of the handler to its message, only once
+    /// </summary>
+    /// <remarks>
+    ///   If applying the status throws, for an unknown status, the handler stays undisposed, so that the message is not
+    ///   lost: disposing it again with a valid status releases it.
+    /// </remarks>
+    public void Release()
+    {
       if (Interlocked.Exchange(ref disposed_,
-                               1) == 0)
+                               1) != 0)
+      {
+        return;
+      }
+
+      try
       {
         queue_.Release(message_,
                        Status);
       }
-
-      return ValueTask.CompletedTask;
+      catch
+      {
+        Volatile.Write(ref disposed_,
+                       0);
+        throw;
+      }
     }
   }
 }

@@ -20,6 +20,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using ArmoniK.Core.Base;
@@ -337,13 +338,25 @@ public class QueueStorageTests
                     });
   }
 
+  /// <summary>
+  ///   Long enough that a pull on such a queue only returns early when it is woken up
+  /// </summary>
+  private static readonly TimeSpan LongPullWaitTime = TimeSpan.FromSeconds(10);
+
+  /// <summary>
+  ///   Time given to a pull to wrongly complete
+  /// </summary>
+  private static readonly TimeSpan SettleTime = TimeSpan.FromMilliseconds(200);
+
   [Test]
   public async Task PullOnAnEmptyQueueShouldWaitForAPush()
   {
+    queue_ = new QueueStorage(LongPullWaitTime);
+
     var pull = Pull("partition",
                     1);
 
-    await Task.Delay(PullWaitTime / 4)
+    await Task.Delay(SettleTime)
               .ConfigureAwait(false);
     Assert.That(pull.IsCompleted,
                 Is.False);
@@ -353,9 +366,154 @@ public class QueueStorageTests
                "task")
       .ConfigureAwait(false);
 
-    Assert.That((await pull.ConfigureAwait(false)).Single()
+    Assert.That((await pull.WaitAsync(LongPullWaitTime / 2)
+                           .ConfigureAwait(false)).Single()
                                                   .TaskId,
                 Is.EqualTo("task"));
+  }
+
+  [Test]
+  public async Task PushToAnotherPartitionShouldNotEndAPull()
+  {
+    queue_ = new QueueStorage(LongPullWaitTime);
+
+    var pull = Pull("partition",
+                    1);
+
+    await Push("other",
+               1,
+               "other")
+      .ConfigureAwait(false);
+
+    await Task.Delay(SettleTime)
+              .ConfigureAwait(false);
+    Assert.That(pull.IsCompleted,
+                Is.False);
+
+    await Push("partition",
+               1,
+               "task")
+      .ConfigureAwait(false);
+
+    Assert.That((await pull.WaitAsync(LongPullWaitTime / 2)
+                           .ConfigureAwait(false)).Single()
+                                                  .TaskId,
+                Is.EqualTo("task"));
+  }
+
+  [Test]
+  public async Task PullWokenUpWithoutMessageShouldKeepWaiting()
+  {
+    queue_ = new QueueStorage(LongPullWaitTime);
+
+    var first = Pull("partition",
+                     1);
+    var second = Pull("partition",
+                      1);
+
+    await Task.Delay(SettleTime)
+              .ConfigureAwait(false);
+
+    // Both pulls are woken up, only one gets the message
+    await Push("partition",
+               1,
+               "task1")
+      .ConfigureAwait(false);
+
+    var winner = await Task.WhenAny(first,
+                                    second)
+                           .WaitAsync(LongPullWaitTime / 2)
+                           .ConfigureAwait(false);
+    var loser = winner == first
+                  ? second
+                  : first;
+
+    await Task.Delay(SettleTime)
+              .ConfigureAwait(false);
+    Assert.That(loser.IsCompleted,
+                Is.False);
+
+    await Push("partition",
+               1,
+               "task2")
+      .ConfigureAwait(false);
+
+    Assert.Multiple(async () =>
+                    {
+                      Assert.That((await winner.ConfigureAwait(false)).Single()
+                                                                      .TaskId,
+                                  Is.EqualTo("task1"));
+                      Assert.That((await loser.WaitAsync(LongPullWaitTime / 2)
+                                              .ConfigureAwait(false)).Single()
+                                                                     .TaskId,
+                                  Is.EqualTo("task2"));
+                    });
+  }
+
+  [Test]
+  public void PullWithACancelledTokenShouldThrow()
+  {
+    using var cts = new CancellationTokenSource();
+    cts.Cancel();
+
+    Assert.That(async () => await queue_!.PullMessagesAsync("partition",
+                                                            1,
+                                                            cts.Token)
+                                         .ToListAsync()
+                                         .ConfigureAwait(false),
+                Throws.InstanceOf<OperationCanceledException>());
+  }
+
+  [Test]
+  public async Task PullCancelledWhileWaitingShouldThrow()
+  {
+    queue_ = new QueueStorage(LongPullWaitTime);
+
+    using var cts = new CancellationTokenSource();
+    var pull = queue_.PullMessagesAsync("partition",
+                                        1,
+                                        cts.Token)
+                     .ToListAsync()
+                     .AsTask();
+
+    await Task.Delay(SettleTime)
+              .ConfigureAwait(false);
+    await cts.CancelAsync()
+             .ConfigureAwait(false);
+
+    Assert.That(async () => await pull.WaitAsync(LongPullWaitTime / 2)
+                                      .ConfigureAwait(false),
+                Throws.InstanceOf<OperationCanceledException>());
+  }
+
+  [Test]
+  public async Task DisposingWithAnUnknownStatusShouldKeepTheMessage()
+  {
+    await Push("partition",
+               1,
+               "task")
+      .ConfigureAwait(false);
+
+    var message = (await Pull("partition",
+                              1)
+                     .ConfigureAwait(false)).Single();
+
+    message.Status = (QueueMessageStatus)(-1);
+    Assert.That(async () => await message.DisposeAsync()
+                                         .ConfigureAwait(false),
+                Throws.InstanceOf<ArgumentOutOfRangeException>());
+
+    // The handler can still release the message with a valid status
+    message.Status = QueueMessageStatus.Failed;
+    await message.DisposeAsync()
+                 .ConfigureAwait(false);
+
+    Assert.That(await Drain("partition")
+                  .ConfigureAwait(false),
+                Is.EqualTo(new[]
+                           {
+                             "task",
+                           }));
   }
 
   [Test]
