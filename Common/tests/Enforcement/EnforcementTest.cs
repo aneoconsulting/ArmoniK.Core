@@ -152,8 +152,7 @@ public class MethodAuthorizationTest
 
   [Test]
   public void RulesDecidedOnTheCallerAloneDoNotReadTheRequest()
-    => Assert.That(MethodAuthorization.Rules.Where(pair => pair.Value.Kind is RuleKind.Admission or RuleKind.Credential or RuleKind.Unsupported &&
-                                                           pair.Value.ReadsRequest)
+    => Assert.That(MethodAuthorization.Rules.Where(pair => pair.Value.Kind is RuleKind.Credential or RuleKind.Unsupported && pair.Value.ReadsRequest)
                                       .Select(pair => pair.Key),
                    Is.Empty);
 

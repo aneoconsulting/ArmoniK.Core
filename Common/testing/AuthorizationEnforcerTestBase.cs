@@ -1370,13 +1370,14 @@ public class AuthorizationEnforcerTestBase
                                                                      DefaultTaskOption = new Api.gRPC.V1.TaskOptions(),
                                                                    }))!.StatusCode,
                   Is.EqualTo(StatusCode.PermissionDenied));
-      Assert.ThrowsAsync<PartitionNotFoundException>(() => Authorize(Stranger,
-                                                                     nameof(GrpcSessionsService),
-                                                                     nameof(GrpcSessionsService.CreateSession),
-                                                                     new CreateSessionRequest
-                                                                     {
-                                                                       DefaultTaskOption = new Api.gRPC.V1.TaskOptions(),
-                                                                     }));
+      Assert.That(Assert.ThrowsAsync<RpcException>(() => Authorize(Stranger,
+                                                                   nameof(GrpcSessionsService),
+                                                                   nameof(GrpcSessionsService.CreateSession),
+                                                                   new CreateSessionRequest
+                                                                   {
+                                                                     DefaultTaskOption = new Api.gRPC.V1.TaskOptions(),
+                                                                   }))!.StatusCode,
+                  Is.EqualTo(StatusCode.PermissionDenied));
     }
   }
 
@@ -1399,8 +1400,10 @@ public class AuthorizationEnforcerTestBase
                                                         DefaultTaskOption = new Api.gRPC.V1.TaskOptions(),
                                                       }));
       Assert.That(refused,
-                  Is.InstanceOf<PartitionNotFoundException>());
-      Assert.That(refused!.Message,
+                  Is.InstanceOf<RpcException>());
+      Assert.That(((RpcException)refused!).StatusCode,
+                  Is.EqualTo(StatusCode.PermissionDenied));
+      Assert.That(refused.Message,
                   Does.Not.Contain("part0"));
     }
   }
@@ -1540,6 +1543,7 @@ public class AuthorizationEnforcerTestBase
                                 Alice,
                                 Lead,
                                 Support,
+                                Stranger,
                               })
       {
         Assert.That(Assert.ThrowsAsync<RpcException>(() => ListedResults(subject,
@@ -1548,12 +1552,7 @@ public class AuthorizationEnforcerTestBase
       }
 
       Assert.That(audit_!.Messages.Count(message => message.Contains("confined to no session")),
-                  Is.EqualTo(3));
-
-      // A caller named by no grant is answered as for anything else
-      Assert.That(Assert.ThrowsAsync<RpcException>(() => ListedResults(Stranger,
-                                                                       new Filters()))!.StatusCode,
-                  Is.EqualTo(StatusCode.NotFound));
+                  Is.EqualTo(4));
 
       Assert.That(await ListedResults(Admin,
                                       new Filters())

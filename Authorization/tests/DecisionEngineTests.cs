@@ -170,14 +170,14 @@ public class DecisionEngineTests
   }
 
   [Test]
-  public void ACallerWithoutGrantIsToldNothingExistsWhenCreating()
+  public void ACallerWithoutGrantIsRefusedWhenCreating()
     => Assert.That(Engine.DecideSessionCreation(Stranger,
                                                 new[]
                                                 {
                                                   "research",
                                                 })
                          .Decision.Outcome,
-                   Is.EqualTo(DecisionOutcome.NotFound));
+                   Is.EqualTo(DecisionOutcome.Forbidden));
 
   [Test]
   public void AnUnconditionedGrantIsRecordedInCreatedUnder()
@@ -304,8 +304,6 @@ public class DecisionEngineTests
   [Test]
   public void AShareOpensTheResultsToSomebodyHoldingNoGrantOfTheirOwn()
   {
-    Assert.That(Engine.Admitted(Carol),
-                Is.False);
     Assert.That(Decide(Carol,
                        Permission.SessionRead,
                        AliceSession)
@@ -389,12 +387,6 @@ public class DecisionEngineTests
   [Test]
   public void ACallerWithoutGrantFindsNothing()
   {
-    Assert.That(Engine.Admitted(Stranger),
-                Is.False);
-    Assert.That(Engine.DecideAdmission(Stranger)
-                      .Outcome,
-                Is.EqualTo(DecisionOutcome.NotFound));
-
     foreach (var session in new[]
                             {
                               AliceSession,
@@ -679,8 +671,6 @@ public class DecisionEngineTests
   {
     var description = Engine.Describe(Lead);
 
-    Assert.That(description.Admitted,
-                Is.True);
     Assert.That(description.PermissionSets,
                 Is.EqualTo(new[]
                            {
@@ -725,14 +715,14 @@ public class DecisionEngineTests
   }
 
   [Test]
-  public void ACallerWithoutGrantIsDescribedAsHoldingNothing()
-    => Assert.That(Engine.Describe(Carol),
-                   Is.EqualTo(new CallerDescription(false,
-                                                    [],
-                                                    []))
-                     .Using<CallerDescription>((a,
-                                                b) => a.Admitted == b.Admitted && a.PermissionSets.SequenceEqual(b.PermissionSets) &&
-                                                      a.Permissions.SequenceEqual(b.Permissions)));
+  public void ACallerWithoutGrantOfItsOwnIsDescribedWithTheGrantsForEveryone()
+    => Assert.That(Engine.Describe(Carol)
+                         .PermissionSets,
+                   Is.EqualTo(new[]
+                              {
+                                "session-own",
+                                "session-view",
+                              }));
 
   [Test]
   public void ARefusedGrantIsLeftOutRatherThanReadWithoutCondition()

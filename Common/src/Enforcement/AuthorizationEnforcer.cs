@@ -196,16 +196,6 @@ public class AuthorizationEnforcer
                 [],
                 []);
           return;
-        case RuleKind.Admission:
-          Enforce(service,
-                  method,
-                  caller,
-                  rule,
-                  [],
-                  engine.DecideAdmission(caller.Caller),
-                  () => new RpcException(new Status(StatusCode.NotFound,
-                                                    "Not found")));
-          return;
         case RuleKind.SessionCreation:
           DecideSessionCreation(service,
                                 method,
@@ -462,20 +452,6 @@ public class AuthorizationEnforcer
     {
       // Tasks and results do not carry the fields of their session: a listing is decided on the sessions its filter
       // names, as a request naming them, so that its cost follows what it names rather than what the caller may see
-      var admission = engine.DecideAdmission(caller.Caller);
-      if (!admission.IsAllowed)
-      {
-        Refuse(service,
-               method,
-               caller,
-               rule,
-               [],
-               admission.Reason.ToString(),
-               admission.Outcome);
-        throw new RpcException(new Status(StatusCode.NotFound,
-                                          "Not found"));
-      }
-
       if (rule.ListedTargets?.Invoke(request!) is not
           {
           } targets)

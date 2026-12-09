@@ -48,9 +48,6 @@ public enum DenialReason
   /// <summary>No action at all on the resource would be permitted</summary>
   NotVisible,
 
-  /// <summary>The cluster holds no grant naming the caller or one of its roles</summary>
-  NotAdmitted,
-
   /// <summary>The caller is neither the owner of the session nor holds the permission without condition</summary>
   PreconditionFailed,
 

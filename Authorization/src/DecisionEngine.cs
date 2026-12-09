@@ -79,14 +79,12 @@ public sealed record PartitionFilter(bool                 Unrestricted,
 /// <summary>
 ///   What a caller holds, as reported to the caller itself
 /// </summary>
-/// <param name="Admitted">Whether the cluster holds a grant naming the caller or one of its roles</param>
 /// <param name="PermissionSets">Names of the permission sets held</param>
 /// <param name="Permissions">
 ///   Permissions held, written <c>permission@cluster</c> when held without condition and
 ///   <c>permission@condition</c> otherwise
 /// </param>
-public sealed record CallerDescription(bool                  Admitted,
-                                       IReadOnlyList<string> PermissionSets,
+public sealed record CallerDescription(IReadOnlyList<string> PermissionSets,
                                        IReadOnlyList<string> Permissions);
 
 /// <summary>
@@ -173,15 +171,6 @@ public sealed class DecisionEngine
              .ToList();
 
   /// <summary>
-  ///   Whether the cluster holds a grant naming the caller or one of its roles. Grants for <c>*</c> do not count
-  /// </summary>
-  /// <param name="caller">The caller</param>
-  /// <returns>Whether the caller is admitted</returns>
-  public bool Admitted(Caller caller)
-    => Held(caller)
-      .Any(grant => grant.Principal.Kind != PrincipalKind.Everyone);
-
-  /// <summary>
   ///   Whether the caller holds a permission through a grant without condition, that is across the cluster
   /// </summary>
   /// <param name="caller">The caller</param>
@@ -191,17 +180,6 @@ public sealed class DecisionEngine
                                    Permission permission)
     => Held(caller)
       .Any(grant => grant.Condition is null && grant.PermissionSet.Permissions.Contains(permission));
-
-  /// <summary>
-  ///   Decide an operation that requires no permission but admission
-  /// </summary>
-  /// <param name="caller">The caller</param>
-  /// <returns>The decision</returns>
-  public Decision DecideAdmission(Caller caller)
-    => Admitted(caller)
-         ? Decision.Allow([])
-         : Decision.Deny(DecisionOutcome.NotFound,
-                         DenialReason.NotAdmitted);
 
   /// <summary>
   ///   Decide an operation on a session, or on a task or a data object of that session
@@ -258,8 +236,7 @@ public sealed class DecisionEngine
   /// <param name="partitions">The partitions the session declares</param>
   /// <returns>The decision, and the principals the session is created under when allowed</returns>
   /// <remarks>
-  ///   The creation is refused as soon as one partition is not covered. A refusal is a 403 for an admitted caller and a
-  ///   404 otherwise.
+  ///   The creation is refused as soon as one partition is not covered.
   /// </remarks>
   public SessionCreationDecision DecideSessionCreation(Caller                      caller,
                                                        IReadOnlyCollection<string> partitions)
@@ -286,9 +263,7 @@ public sealed class DecisionEngine
 
       if (pass.Count == 0)
       {
-        return new SessionCreationDecision(Decision.Deny(Admitted(caller)
-                                                           ? DecisionOutcome.Forbidden
-                                                           : DecisionOutcome.NotFound,
+        return new SessionCreationDecision(Decision.Deny(DecisionOutcome.Forbidden,
                                                          DenialReason.PartitionNotCovered,
                                                          partition),
                                            []);
@@ -420,24 +395,16 @@ public sealed class DecisionEngine
   /// </summary>
   /// <param name="caller">The caller</param>
   /// <returns>
-  ///   Nothing for a caller that is not admitted. Otherwise the sets and permissions held, with the literals of the
-  ///   conditions written only for a caller holding <c>grant:read</c>
+  ///   The sets and permissions held, with the literals of the conditions written only for a caller holding
+  ///   <c>grant:read</c>
   /// </returns>
   public CallerDescription Describe(Caller caller)
   {
-    if (!Admitted(caller))
-    {
-      return new CallerDescription(false,
-                                   [],
-                                   []);
-    }
-
     var held = Held(caller);
     var withLiterals = HoldsUnconditionally(caller,
                                             Permission.GrantRead);
 
-    return new CallerDescription(true,
-                                 held.Select(grant => grant.PermissionSet.Name)
+    return new CallerDescription(held.Select(grant => grant.PermissionSet.Name)
                                      .Distinct(StringComparer.Ordinal)
                                      .OrderBy(name => name,
                                               StringComparer.Ordinal)

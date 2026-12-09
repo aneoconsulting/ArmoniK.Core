@@ -42,8 +42,8 @@ public class GrpcAuthService : Authentication.AuthenticationBase
   /// <inheritdoc />
   /// <remarks>
   ///   When authorization is enabled, the caller, its roles followed by the permission sets it holds, and its
-  ///   permissions written <c>permission@cluster</c> or <c>permission@condition</c>; nothing for a caller the cluster
-  ///   holds no grant for. When authorization is disabled, an anonymous caller holding every permission.
+  ///   permissions written <c>permission@cluster</c> or <c>permission@condition</c>. When authorization is disabled, an
+  ///   anonymous caller holding every permission.
   /// </remarks>
   public override Task<GetCurrentUserResponse> GetCurrentUser(GetCurrentUserRequest request,
                                                               ServerCallContext     context)
@@ -53,13 +53,10 @@ public class GrpcAuthService : Authentication.AuthenticationBase
 
     if (context.DescribeCaller() is var (caller, description))
     {
-      if (description.Admitted)
-      {
-        user.Username = caller.Caller.Identity.Value;
-        user.Roles.AddRange(caller.Caller.Roles.Select(role => role.Value)
-                                  .Concat(description.PermissionSets));
-        user.Permissions.AddRange(description.Permissions);
-      }
+      user.Username = caller.Caller.Identity.Value;
+      user.Roles.AddRange(caller.Caller.Roles.Select(role => role.Value)
+                                .Concat(description.PermissionSets));
+      user.Permissions.AddRange(description.Permissions);
     }
     else
     {

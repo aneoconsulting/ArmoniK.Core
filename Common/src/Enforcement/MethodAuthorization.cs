@@ -59,9 +59,6 @@ public enum RuleKind
   /// </summary>
   Listing,
 
-  /// <summary>Requires a credential and a grant naming the caller or one of its roles</summary>
-  Admission,
-
   /// <summary>Requires a credential only</summary>
   Credential,
 
@@ -352,7 +349,7 @@ public static class MethodAuthorization
                                                                                                                                           Permission.DataDelete),
                                                                                                     [(nameof(GrpcResultsService),
                                                                                                       nameof(GrpcResultsService.GetServiceConfiguration))] =
-                                                                                                      new MethodRule(RuleKind.Admission,
+                                                                                                      new MethodRule(RuleKind.Credential,
                                                                                                                      []),
 
                                                                                                     // Events
@@ -478,7 +475,7 @@ public static class MethodAuthorization
                                                                                                                                         Permission.DataRead),
                                                                                                     [(nameof(GrpcSubmitterService),
                                                                                                       nameof(GrpcSubmitterService.GetServiceConfiguration))] =
-                                                                                                      new MethodRule(RuleKind.Admission,
+                                                                                                      new MethodRule(RuleKind.Credential,
                                                                                                                      []),
 
                                                                                                     // Without resource
@@ -491,7 +488,7 @@ public static class MethodAuthorization
                                                                                                                      []),
                                                                                                     [(nameof(GrpcHealthChecksService),
                                                                                                       nameof(GrpcHealthChecksService.CheckHealth))] =
-                                                                                                      new MethodRule(RuleKind.Admission,
+                                                                                                      new MethodRule(RuleKind.Credential,
                                                                                                                      []),
                                                                                                   };
 
