@@ -45,7 +45,8 @@ public class Submitter
 
 
   /// <summary>
-  ///   Toggle payload suppression after the task is successful
+  ///   Delete the payload of a task once the task succeeds.
+  ///   The payload of a task that fails, times out or is retried is kept.
   ///   default: false
   /// </summary>
   public bool DeletePayload { get; set; } = false;

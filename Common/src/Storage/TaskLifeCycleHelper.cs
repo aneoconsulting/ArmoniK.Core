@@ -844,22 +844,16 @@ public static class TaskLifeCycleHelper
   /// </summary>
   /// <param name="taskTable">Interface to manage task states</param>
   /// <param name="resultTable">Interface to manage result states</param>
-  /// <param name="objectStorage">Interface to manage object data</param>
-  /// <param name="options">Submitter options</param>
   /// <param name="taskData">Data of the task</param>
   /// <param name="status">Output status of the task (cannot be success)</param>
   /// <param name="errorMessage">Error message to record in the task output</param>
-  /// <param name="logger">Logger</param>
   /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
   /// <returns>The status of the processed task</returns>
   public static async Task<TaskData> AbortTaskAsync(ITaskTable        taskTable,
                                                     IResultTable      resultTable,
-                                                    IObjectStorage    objectStorage,
-                                                    Submitter         options,
                                                     TaskData          taskData,
                                                     OutputStatus      status,
                                                     string            errorMessage,
-                                                    ILogger           logger,
                                                     CancellationToken cancellationToken = default)
   {
     var (taskStatus, reason) = status switch
@@ -871,17 +865,8 @@ public static class TaskLifeCycleHelper
                                                                             "Must be Error or Timeout"),
                                };
 
-    if (options.DeletePayload)
-    {
-      await ResultLifeCycleHelper.DeleteResultAsync(resultTable,
-                                                    objectStorage,
-                                                    taskData.PayloadId,
-                                                    cancellationToken)
-                                 .ConfigureAwait(false);
-      logger.LogInformation("Remove input payload of {task}",
-                            taskData.TaskId);
-    }
-
+    // The payload is kept even when Submitter.DeletePayload is set: it is only deleted once the task succeeds,
+    // so that a failed task can still be inspected and replayed.
     var updated = await taskTable.EndTaskAsync(taskData,
                                                taskStatus,
                                                errorMessage,
@@ -1113,12 +1098,9 @@ public static class TaskLifeCycleHelper
                                         cancellationToken)
                        : AbortTaskAsync(taskTable,
                                         resultTable,
-                                        objectStorage,
-                                        options,
                                         taskData,
                                         OutputStatus.Error,
                                         errorMessage,
-                                        logger,
                                         cancellationToken);
 
     return (await updateTask.ConfigureAwait(false)).Status;

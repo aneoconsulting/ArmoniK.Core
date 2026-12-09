@@ -1435,6 +1435,80 @@ public class TaskLifeCycleHelperTest
                     });
   }
 
+  [Test]
+  public async Task PayloadShouldOnlyBeDeletedAfterSuccess([Values] bool deletePayload,
+                                                           [Values(OutputStatus.Success,
+                                                                   OutputStatus.Error,
+                                                                   OutputStatus.Timeout)]
+                                                           OutputStatus status)
+  {
+    using var holder = new Holder();
+
+    var options = new Injection.Options.Submitter
+                  {
+                    DefaultPartition = Holder.Partition,
+                    DeletePayload    = deletePayload,
+                  };
+
+    var taskData = await holder.TaskTable.FindTasksAsync(data => data.DataDependencies == new List<string>(),
+                                                         data => data)
+                               .FirstAsync()
+                               .ConfigureAwait(false);
+
+    taskData = await holder.TaskTable.UpdateOneTask(taskData.TaskId,
+                                                    null,
+                                                    new UpdateDefinition<TaskData>().Set(td => td.Status,
+                                                                                         TaskStatus.Processing))
+                           .ConfigureAwait(false);
+
+    var payload = await holder.ResultTable.GetResult(taskData!.PayloadId)
+                              .ConfigureAwait(false);
+
+    Assert.That(payload.Status,
+                Is.EqualTo(ResultStatus.Completed));
+
+    if (status == OutputStatus.Success)
+    {
+      await TaskLifeCycleHelper.CompleteTaskAsync(holder.TaskTable,
+                                                  holder.ResultTable,
+                                                  holder.ObjectStorage,
+                                                  options,
+                                                  taskData,
+                                                  holder.TaskTable.Logger)
+                               .ConfigureAwait(false);
+    }
+    else
+    {
+      await TaskLifeCycleHelper.AbortTaskAsync(holder.TaskTable,
+                                               holder.ResultTable,
+                                               taskData,
+                                               status,
+                                               "task failed")
+                               .ConfigureAwait(false);
+    }
+
+    var shouldBeDeleted = deletePayload && status == OutputStatus.Success;
+
+    var payloadAfter = await holder.ResultTable.GetResult(taskData.PayloadId)
+                                   .ConfigureAwait(false);
+
+    Assert.That(payloadAfter.Status,
+                Is.EqualTo(shouldBeDeleted
+                             ? ResultStatus.DeletedData
+                             : ResultStatus.Completed));
+
+    if (!shouldBeDeleted)
+    {
+      var data = await holder.ObjectStorage.GetValuesAsync(payloadAfter.OpaqueId)
+                             .SelectMany(chunk => chunk.ToAsyncEnumerable())
+                             .ToArrayAsync()
+                             .ConfigureAwait(false);
+
+      Assert.That(Encoding.ASCII.GetString(data),
+                  Is.EqualTo("Payload1Payload2"));
+    }
+  }
+
   public enum CrashState
   {
     Processing,
