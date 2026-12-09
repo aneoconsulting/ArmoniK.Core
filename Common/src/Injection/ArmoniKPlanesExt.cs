@@ -34,6 +34,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 using Submitter = ArmoniK.Core.Common.Injection.Options.Submitter;
@@ -75,9 +76,11 @@ public static class ArmoniKPlanesExt
             .AddSingleton<AgentIdentifier>()
             .AddScoped(typeof(FunctionExecutionMetrics<>))
             .ValidateGrpcRequests()
-            // Asks the agents to stop the tasks that are cancelled; can be overridden by registering another implementation
-            .AddHttpClient()
-            .AddTransient<ICancelledTaskNotifier, HttpCancelledTaskNotifier>();
+            .AddHttpClient();
+
+    // Asks the agents to stop the tasks that are cancelled; another implementation registered before or after this call
+    // takes precedence
+    services.TryAddTransient<ICancelledTaskNotifier, HttpCancelledTaskNotifier>();
 
     services.AddHealthChecks();
     services.AddGrpc(options => options.Interceptors.Add<ExceptionInterceptor>());

@@ -276,7 +276,7 @@ public class GrpcTasksService : Task.TasksBase
                                         if (!string.IsNullOrEmpty(t.OwnerPodId))
                                         {
                                           await cancelledTaskNotifier_.NotifyAsync(t.OwnerPodId,
-                                                                                   CancellationToken.None)
+                                                                                   context.CancellationToken)
                                                                       .ConfigureAwait(false);
                                         }
                                       })

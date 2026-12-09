@@ -47,15 +47,15 @@ public class HttpCancelledTaskNotifier : ICancelledTaskNotifier
 
   /// <inheritdoc />
   /// <remarks>
-  ///   An agent that refuses the connection is ignored, since it no longer runs the task. The request is not cancelled by
-  ///   <paramref name="cancellationToken" />, as before this notifier was extracted.
+  ///   An agent that refuses the connection is ignored, since it no longer runs the task.
   /// </remarks>
   public async Task NotifyAsync(string            ownerPodId,
                                 CancellationToken cancellationToken)
   {
     try
     {
-      await httpClient_.GetAsync("http://" + ownerPodId + ":1080/stopcancelledtask")
+      await httpClient_.GetAsync("http://" + ownerPodId + ":1080/stopcancelledtask",
+                                 cancellationToken)
                        .ConfigureAwait(false);
     }
     // Ignore unreachable agents

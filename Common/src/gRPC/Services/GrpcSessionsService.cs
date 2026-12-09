@@ -17,7 +17,6 @@
 
 using System;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 
 using ArmoniK.Api.gRPC.V1.Sessions;
@@ -116,7 +115,7 @@ public class GrpcSessionsService : Sessions.SessionsBase
                                                               podId,
                                                               request.SessionId);
                                        await cancelledTaskNotifier_.NotifyAsync(podId,
-                                                                                CancellationToken.None)
+                                                                                context.CancellationToken)
                                                                    .ConfigureAwait(false);
                                      })
                     .ConfigureAwait(false);
