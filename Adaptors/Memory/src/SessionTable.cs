@@ -25,7 +25,6 @@ using System.Threading.Tasks;
 using ArmoniK.Core.Base.DataStructures;
 using ArmoniK.Core.Common.Storage;
 using ArmoniK.Core.Utils.Uuid;
-using ArmoniK.Utils;
 
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
@@ -81,8 +80,8 @@ public class SessionTable : ISessionTable
                                   .ToString();
     var sessionData = new SessionData(sessionId,
                                       SessionStatus.Running,
-                                      partitionIds.AsIList(),
-                                      defaultOptions);
+                                      partitionIds.ToList(),
+                                      defaultOptions.Copy());
 
     lock (lock_)
     {
@@ -98,6 +97,7 @@ public class SessionTable : ISessionTable
                                                   Expression<Func<SessionData, T>>    selector,
                                                   CancellationToken                   cancellationToken = default)
     => Snapshot(filter)
+       .Select(Copy)
        .Select(selector.Compile())
        .ToAsyncEnumerable();
 
@@ -126,6 +126,7 @@ public class SessionTable : ISessionTable
                                        ascOrder)
                            .Skip(page * pageSize)
                            .Take(pageSize)
+                           .Select(Copy)
                            .ToList();
 
     return Task.FromResult<(IEnumerable<SessionData> sessions, long totalCount)>((sessions, matching.Count));
@@ -148,13 +149,13 @@ public class SessionTable : ISessionTable
         return Task.FromResult<SessionData?>(null);
       }
 
-      var updated = new SessionData(current,
-                                    updates);
+      var updated = Copy(new SessionData(current,
+                                         updates));
       sessions_[sessionId] = updated;
 
-      return Task.FromResult<SessionData?>(before
-                                             ? current
-                                             : updated);
+      return Task.FromResult<SessionData?>(Copy(before
+                                                  ? current
+                                                  : updated));
     }
   }
 
@@ -177,4 +178,18 @@ public class SessionTable : ISessionTable
                       .ToList();
     }
   }
+
+  /// <summary>
+  ///   Copy the mutable members of a session, so that the stored value does not share them with the caller
+  /// </summary>
+  /// <param name="sessionData">Session to copy</param>
+  /// <returns>
+  ///   The copy of the session
+  /// </returns>
+  private static SessionData Copy(SessionData sessionData)
+    => sessionData with
+       {
+         PartitionIds = sessionData.PartitionIds.ToList(),
+         Options = sessionData.Options.Copy(),
+       };
 }

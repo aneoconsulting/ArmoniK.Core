@@ -123,7 +123,7 @@ public class TaskTable : ITaskTable
     }
 
     return Task.FromResult(selector.Compile()
-                                   .Invoke(taskData));
+                                   .Invoke(Copy(taskData)));
   }
 
   /// <inheritdoc />
@@ -225,6 +225,7 @@ public class TaskTable : ITaskTable
                                     ascOrder)
                         .Skip(page * pageSize)
                         .Take(pageSize)
+                        .Select(Copy)
                         .Select(selector.Compile())
                         .ToList();
 
@@ -236,6 +237,7 @@ public class TaskTable : ITaskTable
                                                Expression<Func<TaskData, T>>    selector,
                                                CancellationToken                cancellationToken = default)
     => Snapshot(filter)
+       .Select(Copy)
        .Select(selector.Compile())
        .ToAsyncEnumerable();
 
@@ -269,7 +271,7 @@ public class TaskTable : ITaskTable
                    ? oldTaskData
                    : newTaskData;
 
-    return Task.FromResult<TaskData?>(result with
+    return Task.FromResult<TaskData?>(Copy(result) with
                                       {
                                         RemainingDataDependencies = new Dictionary<string, bool>(),
                                       });
@@ -436,6 +438,11 @@ public class TaskTable : ITaskTable
   private static TaskData Copy(TaskData taskData)
     => taskData with
        {
+         ParentTaskIds = taskData.ParentTaskIds.ToList(),
+         DataDependencies = taskData.DataDependencies.ToList(),
          RemainingDataDependencies = new Dictionary<string, bool>(taskData.RemainingDataDependencies),
+         ExpectedOutputIds = taskData.ExpectedOutputIds.ToList(),
+         RetryOfIds = taskData.RetryOfIds.ToList(),
+         Options = taskData.Options.Copy(),
        };
 }

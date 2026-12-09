@@ -28,7 +28,7 @@ namespace ArmoniK.Core.Adapters.Memory;
 internal static class EnumerableExt
 {
   /// <summary>
-  ///   Sort elements by a key, treating a key that cannot be evaluated as null
+  ///   Sort elements by a key, treating a key that reads a missing dictionary entry as null
   /// </summary>
   /// <remarks>
   ///   A database sorts documents whose sort field is missing as if the field was null. In memory, evaluating such a key
@@ -53,7 +53,7 @@ internal static class EnumerableExt
       {
         return compiled(element);
       }
-      catch (Exception e) when (e is KeyNotFoundException or NullReferenceException)
+      catch (KeyNotFoundException)
       {
         return null;
       }

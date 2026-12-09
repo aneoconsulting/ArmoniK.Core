@@ -45,9 +45,10 @@ public class ConcurrencyTests
     services.AddMemoryTables();
     services.AddLogging();
 
-    provider_    = services.BuildServiceProvider(true);
-    taskTable_   = provider_.GetRequiredService<ITaskTable>();
-    resultTable_ = provider_.GetRequiredService<IResultTable>();
+    provider_     = services.BuildServiceProvider(true);
+    taskTable_    = provider_.GetRequiredService<ITaskTable>();
+    resultTable_  = provider_.GetRequiredService<IResultTable>();
+    sessionTable_ = provider_.GetRequiredService<ISessionTable>();
   }
 
   [TearDown]
@@ -59,6 +60,7 @@ public class ConcurrencyTests
   private ServiceProvider? provider_;
   private ITaskTable?      taskTable_;
   private IResultTable?    resultTable_;
+  private ISessionTable?   sessionTable_;
 
   private static readonly TaskOptions Options = new(new Dictionary<string, string>(),
                                                     TimeSpan.FromHours(1),
@@ -123,6 +125,56 @@ public class ConcurrencyTests
     start.SetResult();
     return await Task.WhenAll(tasks)
                      .ConfigureAwait(false);
+  }
+
+  [Test]
+  [Repeat(10)]
+  public async Task ConcurrentSessionPausesShouldHaveASingleWinner()
+  {
+    var sessionId = await sessionTable_!.SetSessionDataAsync(["Partition"],
+                                                             Options)
+                                        .ConfigureAwait(false);
+
+    var results = await RunConcurrently(_ => sessionTable_.UpdateOneSessionAsync(sessionId,
+                                                                                 data => data.Status == SessionStatus.Running,
+                                                                                 new UpdateDefinition<SessionData>().Set(data => data.Status,
+                                                                                                                         SessionStatus.Paused),
+                                                                                 true))
+                    .ConfigureAwait(false);
+
+    Assert.That(results.Count(r => r is not null),
+                Is.EqualTo(1));
+  }
+
+  [Test]
+  [Repeat(10)]
+  public async Task ConcurrentResultUpdatesShouldNotOverwriteEachOther()
+  {
+    await resultTable_!.Create([
+                         CreateResult("result",
+                                      "owner"),
+                       ])
+                       .ConfigureAwait(false);
+
+    // Half of the calls update the status, the other half the size: no call may write back a stale status
+    await RunConcurrently(i => i % 2 == 0
+                                 ? resultTable_.UpdateOneResult("result",
+                                                                new UpdateDefinition<Result>().Set(data => data.Status,
+                                                                                                   ResultStatus.Completed))
+                                 : resultTable_.UpdateOneResult("result",
+                                                                new UpdateDefinition<Result>().Set(data => data.Size,
+                                                                                                   i)))
+      .ConfigureAwait(false);
+
+    var result = await resultTable_.GetResult("result")
+                                   .ConfigureAwait(false);
+    Assert.Multiple(() =>
+                    {
+                      Assert.That(result.Status,
+                                  Is.EqualTo(ResultStatus.Completed));
+                      Assert.That(result.Size,
+                                  Is.Not.Zero);
+                    });
   }
 
   [Test]

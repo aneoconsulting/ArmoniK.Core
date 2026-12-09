@@ -118,10 +118,27 @@ public class ResultTable : IResultTable
   }
 
   /// <inheritdoc />
+  /// <remarks>
+  ///   Reads the result by its key instead of scanning the table
+  /// </remarks>
+  public Task<Result> GetResult(string            key,
+                                CancellationToken cancellationToken = default)
+  {
+    lock (lock_)
+    {
+      return results_.TryGetValue(key,
+                                  out var result)
+               ? Task.FromResult(Copy(result))
+               : Task.FromException<Result>(new ResultNotFoundException($"Key '{key}' not found"));
+    }
+  }
+
+  /// <inheritdoc />
   public IAsyncEnumerable<T> GetResults<T>(Expression<Func<Result, bool>> filter,
                                            Expression<Func<Result, T>>    convertor,
                                            CancellationToken              cancellationToken = default)
     => Snapshot(filter)
+       .Select(Copy)
        .Select(convertor.Compile())
        .ToAsyncEnumerable();
 
@@ -138,7 +155,7 @@ public class ResultTable : IResultTable
                                       ascOrder)
                           .Skip(page * pageSize)
                           .Take(pageSize)
-                          .Select(result => result with
+                          .Select(result => Copy(result) with
                                             {
                                               DependentTasks = [],
                                             })
@@ -234,7 +251,7 @@ public class ResultTable : IResultTable
                                            updates));
     }
 
-    return Task.FromResult(oldResult with
+    return Task.FromResult(Copy(oldResult) with
                            {
                              DependentTasks = [],
                            });
@@ -341,5 +358,6 @@ public class ResultTable : IResultTable
     => result with
        {
          DependentTasks = new List<string>(result.DependentTasks),
+         OpaqueId = result.OpaqueId.ToArray(),
        };
 }
