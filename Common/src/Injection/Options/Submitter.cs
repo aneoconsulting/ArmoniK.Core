@@ -46,7 +46,8 @@ public class Submitter
 
   /// <summary>
   ///   Delete the payload of a task once the task succeeds.
-  ///   The payload of a task that fails, times out or is retried is kept.
+  ///   The retries of a task share its payload: it is kept while the task is retried, and deleted when an attempt succeeds.
+  ///   The payload of a task that ends in error or timeout is kept until the session is purged or the result is deleted.
   ///   default: false
   /// </summary>
   public bool DeletePayload { get; set; } = false;
