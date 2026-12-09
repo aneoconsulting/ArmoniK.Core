@@ -34,6 +34,10 @@ public sealed class InProcessAgents : ITaskProcessingChecker, ICancelledTaskNoti
   private readonly ConcurrentDictionary<string, Pollster> pollsters_ = new();
 
   /// <inheritdoc />
+  /// <remarks>
+  ///   The pollster stops its cancelled tasks in process, through a call that takes no cancellation token, so
+  ///   <paramref name="cancellationToken" /> is not used.
+  /// </remarks>
   public Task NotifyAsync(string            ownerPodId,
                           CancellationToken cancellationToken)
     => pollsters_.TryGetValue(ownerPodId,

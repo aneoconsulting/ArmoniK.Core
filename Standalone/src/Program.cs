@@ -103,7 +103,7 @@ public static class Program
              .AddSingleton<IPushQueueStorage>(sp => sp.GetRequiredService<QueueStorage>())
              .AddSingleton<IPullQueueStorage>(sp => sp.GetRequiredService<QueueStorage>())
              .AddArmoniKControlPlane(builder.Configuration)
-             // Registered after the control plane, so that it overrides the default notification over HTTP
+             // Takes precedence over the default notification over HTTP
              .AddSingleton<ICancelledTaskNotifier>(sp => sp.GetRequiredService<InProcessAgents>())
              .AddClientSubmitterAuthServices(builder.Configuration,
                                              out var authCache);
