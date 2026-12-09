@@ -151,18 +151,39 @@ internal sealed class ComputeSlotSupervisor : BackgroundService
       finally
       {
         running_ = null;
-        await host.StopAsync(CancellationToken.None)
-                  .ConfigureAwait(false);
+        // A failure to stop the slot must not stop the supervisor: it would stop the whole process
+        try
+        {
+          await host.StopAsync(CancellationToken.None)
+                    .ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+          logger_.LogError(e,
+                           "Compute slot {Slot} failed to stop",
+                           Slot);
+        }
+
         // The tasks still owned by this start of the slot are no longer processed, so that the other agents retry them
         checker_.Unregister(identifier.OwnerPodId);
-        if (host is IAsyncDisposable asyncDisposable)
+
+        try
         {
-          await asyncDisposable.DisposeAsync()
-                               .ConfigureAwait(false);
+          if (host is IAsyncDisposable asyncDisposable)
+          {
+            await asyncDisposable.DisposeAsync()
+                                 .ConfigureAwait(false);
+          }
+          else
+          {
+            host.Dispose();
+          }
         }
-        else
+        catch (Exception e)
         {
-          host.Dispose();
+          logger_.LogError(e,
+                           "Compute slot {Slot} failed to release its resources",
+                           Slot);
         }
       }
 

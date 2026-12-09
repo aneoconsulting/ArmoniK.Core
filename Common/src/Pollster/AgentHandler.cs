@@ -17,6 +17,7 @@
 
 using System;
 using System.IO;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -129,9 +130,9 @@ public sealed class AgentHandler : IAgentHandler, IAsyncDisposable
                                              // for instance when several agents run in the same process.
                                              options.Limits.Http2.KeepAlivePingTimeout = computePlaneOptions.AgentChannel.KeepAlivePingTimeOut;
                                              options.Limits.KeepAliveTimeout           = computePlaneOptions.AgentChannel.KeepAliveTimeOut;
-                                             var uri = new Uri(address);
-                                             options.ListenAnyIP(uri.Port,
-                                                                 listenOptions => listenOptions.Protocols = HttpProtocols.Http2);
+                                             Listen(options,
+                                                    new Uri(address),
+                                                    listenOptions => listenOptions.Protocols = HttpProtocols.Http2);
 
                                              break;
                                            default:
@@ -215,6 +216,39 @@ public sealed class AgentHandler : IAgentHandler, IAsyncDisposable
     if (File.Exists(computePlaneOptions_.AgentChannel.Address))
     {
       File.Delete(computePlaneOptions_.AgentChannel.Address);
+    }
+  }
+
+  /// <summary>
+  ///   Listen on the host of the address of the agent
+  /// </summary>
+  /// <param name="options">Options of the server</param>
+  /// <param name="uri">Address of the agent</param>
+  /// <param name="configure">Configuration of the endpoint</param>
+  /// <remarks>
+  ///   An IP address restricts the server to this address, and <c>localhost</c> to the loopback interfaces. Any other host,
+  ///   such as the name of a container, cannot be bound: the server listens on all the interfaces.
+  /// </remarks>
+  private static void Listen(KestrelServerOptions  options,
+                             Uri                   uri,
+                             Action<ListenOptions> configure)
+  {
+    if (IPAddress.TryParse(uri.DnsSafeHost,
+                           out var ip))
+    {
+      options.Listen(ip,
+                     uri.Port,
+                     configure);
+    }
+    else if (uri.IsLoopback)
+    {
+      options.ListenLocalhost(uri.Port,
+                              configure);
+    }
+    else
+    {
+      options.ListenAnyIP(uri.Port,
+                          configure);
     }
   }
 }

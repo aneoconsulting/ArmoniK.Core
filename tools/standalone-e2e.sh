@@ -97,7 +97,11 @@ done
 
 echo "Waiting for the $SLOTS compute slots to start"
 deadline=$((SECONDS + START_TIMEOUT))
-until [ "$(grep -c 'Compute slot {Slot} started' "$LOG_DIR/standalone.log" || true)" -ge "$SLOTS" ]; do
+# Count the distinct slots that started: a slot that restarts logs the message again
+started_slots() {
+  grep 'Compute slot {Slot} started' "$LOG_DIR/standalone.log" | grep -o '"Slot":[0-9]*' | sort -u | wc -l
+}
+until [ "$(started_slots)" -ge "$SLOTS" ]; do
   if [ "$SECONDS" -ge "$deadline" ]; then
     echo "The compute slots did not start within ${START_TIMEOUT}s" >&2
     exit 1
