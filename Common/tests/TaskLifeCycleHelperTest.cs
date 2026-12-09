@@ -1435,12 +1435,27 @@ public class TaskLifeCycleHelperTest
                     });
   }
 
-  [Test]
-  public async Task PayloadShouldOnlyBeDeletedAfterSuccess([Values] bool deletePayload,
-                                                           [Values(OutputStatus.Success,
-                                                                   OutputStatus.Error,
-                                                                   OutputStatus.Timeout)]
-                                                           OutputStatus status)
+  [TestCase(true,
+            OutputStatus.Success,
+            ResultStatus.DeletedData)]
+  [TestCase(true,
+            OutputStatus.Error,
+            ResultStatus.Completed)]
+  [TestCase(true,
+            OutputStatus.Timeout,
+            ResultStatus.Completed)]
+  [TestCase(false,
+            OutputStatus.Success,
+            ResultStatus.Completed)]
+  [TestCase(false,
+            OutputStatus.Error,
+            ResultStatus.Completed)]
+  [TestCase(false,
+            OutputStatus.Timeout,
+            ResultStatus.Completed)]
+  public async Task PayloadShouldOnlyBeDeletedAfterSuccess(bool         deletePayload,
+                                                           OutputStatus status,
+                                                           ResultStatus expectedStatus)
   {
     using var holder = new Holder();
 
@@ -1487,17 +1502,13 @@ public class TaskLifeCycleHelperTest
                                .ConfigureAwait(false);
     }
 
-    var shouldBeDeleted = deletePayload && status == OutputStatus.Success;
-
     var payloadAfter = await holder.ResultTable.GetResult(taskData.PayloadId)
                                    .ConfigureAwait(false);
 
     Assert.That(payloadAfter.Status,
-                Is.EqualTo(shouldBeDeleted
-                             ? ResultStatus.DeletedData
-                             : ResultStatus.Completed));
+                Is.EqualTo(expectedStatus));
 
-    if (!shouldBeDeleted)
+    if (expectedStatus == ResultStatus.Completed)
     {
       var data = await holder.ObjectStorage.GetValuesAsync(payloadAfter.OpaqueId)
                              .SelectMany(chunk => chunk.ToAsyncEnumerable())

@@ -840,7 +840,7 @@ public static class TaskLifeCycleHelper
   }
 
   /// <summary>
-  ///   Retry the task if all retries have not been consumed, or abort otherwise
+  ///   Abort the task with an Error or Timeout status, and abort its dependent tasks and results
   /// </summary>
   /// <param name="taskTable">Interface to manage task states</param>
   /// <param name="resultTable">Interface to manage result states</param>
