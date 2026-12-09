@@ -64,10 +64,17 @@ public class TaskTable : ITaskTable
     => Logger = logger;
 
   /// <inheritdoc />
-  public TimeSpan PollingDelayMax { get; set; }
+  /// <remarks>
+  ///   Shorter than the 5 minutes of the database adapters: a poll only takes the table lock, so a short maximum delay
+  ///   bounds how late a wait sees a completion at little cost. Must not be zero, otherwise waits spin.
+  /// </remarks>
+  public TimeSpan PollingDelayMax { get; set; } = TimeSpan.FromSeconds(1);
 
   /// <inheritdoc />
-  public TimeSpan PollingDelayMin { get; set; }
+  /// <remarks>
+  ///   Must not be zero, otherwise the waits that double it from this value never wait and spin.
+  /// </remarks>
+  public TimeSpan PollingDelayMin { get; set; } = TimeSpan.FromMilliseconds(100);
 
   /// <inheritdoc />
   public Task CreateTasks(IEnumerable<TaskData> tasks,

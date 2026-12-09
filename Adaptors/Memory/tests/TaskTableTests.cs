@@ -15,10 +15,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+using System;
+
 using ArmoniK.Core.Common.Storage;
 using ArmoniK.Core.Common.Testing;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 using NUnit.Framework;
 
@@ -39,5 +42,20 @@ public class TaskTableTests : TaskTableTestBase
 
     TaskTable = scope.ServiceProvider.GetRequiredService<ITaskTable>();
     RunTests  = true;
+  }
+
+  [Test]
+  public void PollingDelaysShouldNotBeZero()
+  {
+    // The waits of the submitter double the delay from PollingDelayMin up to PollingDelayMax: a zero delay makes them spin
+    var table = new TaskTable(NullLogger<TaskTable>.Instance);
+
+    Assert.Multiple(() =>
+                    {
+                      Assert.That(table.PollingDelayMin,
+                                  Is.GreaterThan(TimeSpan.Zero));
+                      Assert.That(table.PollingDelayMax,
+                                  Is.GreaterThanOrEqualTo(table.PollingDelayMin));
+                    });
   }
 }
