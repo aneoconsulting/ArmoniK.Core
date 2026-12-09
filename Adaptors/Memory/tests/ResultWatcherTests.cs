@@ -15,24 +15,32 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-using System.Threading;
-using System.Threading.Tasks;
+using ArmoniK.Core.Common.Storage;
+using ArmoniK.Core.Common.Storage.Events;
+using ArmoniK.Core.Common.Testing;
 
-using ArmoniK.Core.Common.Pollster;
+using Microsoft.Extensions.DependencyInjection;
 
-using Microsoft.Extensions.Hosting;
+using NUnit.Framework;
 
-#pragma warning disable CS1591 // Missing XML comment for publicly visible type or member
+namespace ArmoniK.Core.Adapters.Memory.Tests;
 
-namespace ArmoniK.Core.Compute.PollingAgent;
-
-public class Worker : BackgroundService
+[TestFixture]
+public class ResultWatcherTests : ResultWatcherTestBase
 {
-  private readonly Pollster pollster_;
+  private ServiceProvider? provider_;
 
-  public Worker(Pollster pollster)
-    => pollster_ = pollster;
+  public override void TearDown()
+  {
+    provider_?.Dispose();
+    base.TearDown();
+  }
 
-  protected override Task ExecuteAsync(CancellationToken stoppingToken)
-    => pollster_.MainLoop();
+  public override void GetInstance()
+  {
+    provider_     = MemoryTablesProvider.Build();
+    ResultTable   = provider_.GetRequiredService<IResultTable>();
+    ResultWatcher = provider_.GetRequiredService<IResultWatcher>();
+    RunTests      = true;
+  }
 }

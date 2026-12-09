@@ -17,11 +17,11 @@
 
 using System;
 using System.IO;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 
 using ArmoniK.Api.Common.Options;
-using ArmoniK.Api.Common.Utils;
 using ArmoniK.Core.Base;
 using ArmoniK.Core.Common.gRPC.Services;
 using ArmoniK.Core.Common.Storage;
@@ -31,7 +31,6 @@ using ArmoniK.Core.Utils.Uuid;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -127,16 +126,13 @@ public sealed class AgentHandler : IAgentHandler, IAsyncDisposable
                                              break;
                                            }
                                            case GrpcSocketType.Tcp:
-                                             var channelOptions = context.Configuration.GetRequiredSection(ComputePlane.SettingSection)
-                                                                         .GetSection(ComputePlane.AgentChannelSection);
-
-                                             options.Limits.Http2.KeepAlivePingTimeout = channelOptions.GetTimeSpanOrDefault("KeepAlivePingTimeout",
-                                                                                                                             TimeSpan.FromSeconds(20));
-                                             options.Limits.KeepAliveTimeout = channelOptions.GetTimeSpanOrDefault("KeepAliveTimeout",
-                                                                                                                   TimeSpan.FromSeconds(130));
-                                             var uri = new Uri(address);
-                                             options.ListenAnyIP(uri.Port,
-                                                                 listenOptions => listenOptions.Protocols = HttpProtocols.Http2);
+                                             // Use the options already parsed for this agent: the configuration of the process may not hold them,
+                                             // for instance when several agents run in the same process.
+                                             options.Limits.Http2.KeepAlivePingTimeout = computePlaneOptions.AgentChannel.KeepAlivePingTimeOut;
+                                             options.Limits.KeepAliveTimeout           = computePlaneOptions.AgentChannel.KeepAliveTimeOut;
+                                             Listen(options,
+                                                    new Uri(address),
+                                                    listenOptions => listenOptions.Protocols = HttpProtocols.Http2);
 
                                              break;
                                            default:
@@ -220,6 +216,39 @@ public sealed class AgentHandler : IAgentHandler, IAsyncDisposable
     if (File.Exists(computePlaneOptions_.AgentChannel.Address))
     {
       File.Delete(computePlaneOptions_.AgentChannel.Address);
+    }
+  }
+
+  /// <summary>
+  ///   Listen on the host of the address of the agent
+  /// </summary>
+  /// <param name="options">Options of the server</param>
+  /// <param name="uri">Address of the agent</param>
+  /// <param name="configure">Configuration of the endpoint</param>
+  /// <remarks>
+  ///   An IP address restricts the server to this address, and <c>localhost</c> to the loopback interfaces. Any other host,
+  ///   such as the name of a container, cannot be bound: the server listens on all the interfaces.
+  /// </remarks>
+  private static void Listen(KestrelServerOptions  options,
+                             Uri                   uri,
+                             Action<ListenOptions> configure)
+  {
+    if (IPAddress.TryParse(uri.DnsSafeHost,
+                           out var ip))
+    {
+      options.Listen(ip,
+                     uri.Port,
+                     configure);
+    }
+    else if (uri.IsLoopback)
+    {
+      options.ListenLocalhost(uri.Port,
+                              configure);
+    }
+    else
+    {
+      options.ListenAnyIP(uri.Port,
+                          configure);
     }
   }
 }
