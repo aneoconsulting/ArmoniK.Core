@@ -17,6 +17,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -66,8 +67,11 @@ public class ArmoniKPlanesExtTests
     var builder = WebApplication.CreateBuilder();
     builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
                                                 {
-                                                  ["ComputePlane:WorkerChannel:Address"] = "/tmp/worker.sock",
-                                                  ["ComputePlane:AgentChannel:Address"]  = "/tmp/agent.sock",
+                                                  // Resolving the pollster starts the agent server: use socket paths valid on every platform
+                                                  ["ComputePlane:WorkerChannel:Address"] = Path.Combine(Path.GetTempPath(),
+                                                                                                        $"{Guid.NewGuid():N}-worker.sock"),
+                                                  ["ComputePlane:AgentChannel:Address"] = Path.Combine(Path.GetTempPath(),
+                                                                                                       $"{Guid.NewGuid():N}-agent.sock"),
                                                 });
     builder.Host.UseDefaultServiceProvider(options =>
                                            {
