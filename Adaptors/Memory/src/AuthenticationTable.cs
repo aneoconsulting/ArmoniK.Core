@@ -66,13 +66,13 @@ public class AuthenticationTable : IAuthenticationTable
         foreach (var role in initDatabase_.Roles)
         {
           roles_.TryAdd(role.RoleId,
-                        role);
+                        Copy(role));
         }
 
         foreach (var user in initDatabase_.Users)
         {
           users_.TryAdd(user.UserId,
-                        user);
+                        Copy(user));
         }
 
         foreach (var certificate in initDatabase_.Auths)
@@ -142,7 +142,7 @@ public class AuthenticationTable : IAuthenticationTable
       foreach (var role in roles)
       {
         roles_.Add(role.RoleId,
-                   role);
+                   Copy(role));
       }
     }
   }
@@ -155,7 +155,7 @@ public class AuthenticationTable : IAuthenticationTable
       foreach (var user in users)
       {
         users_.Add(user.UserId,
-                   user);
+                   Copy(user));
       }
     }
   }
@@ -191,4 +191,34 @@ public class AuthenticationTable : IAuthenticationTable
                                              .Distinct()
                                              .ToList());
   }
+
+  /// <summary>
+  ///   Copy a role, so that the stored role does not share its permissions with the caller
+  /// </summary>
+  /// <param name="role">Role to copy</param>
+  /// <returns>
+  ///   The copy of the role
+  /// </returns>
+  private static RoleData Copy(RoleData role)
+    => role with
+       {
+         // Null despite the annotations when deserialized
+         // ReSharper disable once ConditionalAccessQualifierIsNonNullableAccordingToAPIContract
+         Permissions = role.Permissions?.ToArray()!,
+       };
+
+  /// <summary>
+  ///   Copy a user, so that the stored user does not share its roles with the caller
+  /// </summary>
+  /// <param name="user">User to copy</param>
+  /// <returns>
+  ///   The copy of the user
+  /// </returns>
+  private static UserData Copy(UserData user)
+    => user with
+       {
+         // Null despite the annotations when deserialized
+         // ReSharper disable once ConditionalAccessQualifierIsNonNullableAccordingToAPIContract
+         Roles = user.Roles?.ToArray()!,
+       };
 }

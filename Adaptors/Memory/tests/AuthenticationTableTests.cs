@@ -15,6 +15,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+using System.Threading.Tasks;
+
 using ArmoniK.Core.Common.Auth.Authentication;
 using ArmoniK.Core.Common.Testing;
 
@@ -40,5 +42,44 @@ public class AuthenticationTableTests : AuthenticationTableTestBase
     provider_           = MemoryTablesProvider.Build();
     AuthenticationTable = provider_.GetRequiredService<IAuthenticationTable>();
     RunTests            = true;
+  }
+
+  [Test]
+  public async Task StoredEntriesShouldNotShareStateWithCallers()
+  {
+    var table = new AuthenticationTable();
+    await table.Init(default)
+               .ConfigureAwait(false);
+
+    var role = new RoleData(1,
+                            "role",
+                            ["permission"]);
+    var user = new UserData(1,
+                            "user",
+                            [1]);
+    table.AddRoles([role]);
+    table.AddUsers([user]);
+
+    // Mutating the written values does not change the stored ones
+    role.Permissions[0] = "mutated";
+    user.Roles[0]       = 2;
+
+    var identity = await table.GetIdentityFromUserAsync(1,
+                                                        null)
+                              .ConfigureAwait(false);
+
+    Assert.Multiple(() =>
+                    {
+                      Assert.That(identity!.Roles,
+                                  Is.EqualTo(new[]
+                                             {
+                                               "role",
+                                             }));
+                      Assert.That(identity.Permissions,
+                                  Is.EqualTo(new[]
+                                             {
+                                               "permission",
+                                             }));
+                    });
   }
 }

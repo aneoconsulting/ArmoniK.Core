@@ -35,9 +35,10 @@ internal static class FilterExt
   /// </summary>
   /// <remarks>
   ///   <para>
-  ///     A filter on a generic task option reads <c>Options.Options[key]</c>, which throws for a task without this key. A
-  ///     database treats the missing field as null instead: equality and the string operators do not match, and their
-  ///     negations match, as with MongoDB.
+  ///     A filter on a generic task option reads <c>Options.Options[key]</c>, which throws for a task without this key.
+  ///     MongoDB treats the missing field as null instead: equality and the string operators do not match, and their
+  ///     negations match. This method follows MongoDB. The PostgreSQL adapter differs on the negations: they compare with
+  ///     SQL NULL, so they do not match either.
   ///   </para>
   ///   <para>
   ///     The filter is rewritten so that reading a <c>string</c> entry of a dictionary returns null when the key is missing,
