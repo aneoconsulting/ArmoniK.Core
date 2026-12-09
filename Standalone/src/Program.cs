@@ -41,6 +41,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Configuration.Memory;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -94,6 +95,10 @@ public static class Program
     {
       builder.Host.UseSerilog(logger.GetSerilogConf());
 
+      ComputeSlot.Validate(options,
+                           dataFolder,
+                           builder.Configuration);
+
       builder.Services.AddLogging(logger.Configure)
              .AddSingleton(logger)
              .AddSingleton(new ActivitySource(ActivitySourceName))
@@ -121,6 +126,15 @@ public static class Program
                                                                                       builder.Configuration,
                                                                                       sp));
       }
+
+      // Readiness also covers the compute slots: the host is not ready while no slot runs. Liveness does not, since the
+      // supervisors restart the slots themselves.
+      builder.Services.AddHealthChecks()
+             .Add(new HealthCheckRegistration("ComputeSlots",
+                                              sp => new ComputeSlotsHealthCheck(HealthCheckTag.Readiness,
+                                                                                sp.GetServices<IHostedService>()),
+                                              null,
+                                              [nameof(HealthCheckTag.Readiness)]));
 
       // The endpoints are configured in code: a Kestrel section in the configuration would also be applied to the
       // servers that the agents of the slots start for their workers.

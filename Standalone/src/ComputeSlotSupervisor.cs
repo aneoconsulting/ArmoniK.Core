@@ -21,10 +21,12 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using ArmoniK.Api.Common.Options;
+using ArmoniK.Core.Base.DataStructures;
 using ArmoniK.Core.Common.Pollster;
 
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -52,7 +54,11 @@ internal sealed class ComputeSlotSupervisor : BackgroundService
   private readonly StandaloneOptions options_;
   private readonly IServiceProvider  root_;
   private readonly IConfiguration    rootConfiguration_;
-  private readonly int               slot_;
+
+  /// <summary>
+  ///   Pollster of the slot while it runs, null while the slot waits for its worker or restarts
+  /// </summary>
+  private volatile Pollster? running_;
 
   /// <summary>
   ///   Creates the supervisor of a compute slot
@@ -68,7 +74,7 @@ internal sealed class ComputeSlotSupervisor : BackgroundService
                                IConfiguration    rootConfiguration,
                                IServiceProvider  root)
   {
-    slot_              = slot;
+    Slot               = slot;
     options_           = options;
     dataFolder_        = dataFolder;
     rootConfiguration_ = rootConfiguration;
@@ -78,19 +84,24 @@ internal sealed class ComputeSlotSupervisor : BackgroundService
                   .CreateLogger($"{typeof(ComputeSlotSupervisor).FullName}.Slot{slot}");
   }
 
+  /// <summary>
+  ///   Index of the supervised slot
+  /// </summary>
+  public int Slot { get; }
+
   /// <inheritdoc />
   protected override async Task ExecuteAsync(CancellationToken stoppingToken)
   {
     var workerAddress = ComputeSlot.Expand(options_.WorkerAddress,
                                            dataFolder_,
-                                           slot_);
+                                           Slot);
     var agentAddress = ComputeSlot.Expand(options_.AgentAddress,
                                           dataFolder_,
-                                          slot_);
+                                          Slot);
 
     for (var generation = 0; !stoppingToken.IsCancellationRequested; generation++)
     {
-      var (host, identifier) = ComputeSlot.Build(slot_,
+      var (host, identifier) = ComputeSlot.Build(Slot,
                                                  generation,
                                                  options_,
                                                  dataFolder_,
@@ -103,7 +114,7 @@ internal sealed class ComputeSlotSupervisor : BackgroundService
                           host.Services.GetRequiredService<Pollster>());
 
         logger_.LogInformation("Compute slot {Slot} waits for its worker, which must listen on {WorkerAddress} and connect to the agent on {AgentAddress}",
-                               slot_,
+                               Slot,
                                workerAddress,
                                agentAddress);
 
@@ -114,8 +125,10 @@ internal sealed class ComputeSlotSupervisor : BackgroundService
         await host.StartAsync(stoppingToken)
                   .ConfigureAwait(false);
 
+        running_ = host.Services.GetRequiredService<Pollster>();
+
         logger_.LogInformation("Compute slot {Slot} started",
-                               slot_);
+                               Slot);
 
         // Run until the root host stops, or until the slot stops by itself (for instance when its worker is lost)
         var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
@@ -133,10 +146,11 @@ internal sealed class ComputeSlotSupervisor : BackgroundService
       {
         logger_.LogError(e,
                          "Compute slot {Slot} failed",
-                         slot_);
+                         Slot);
       }
       finally
       {
+        running_ = null;
         await host.StopAsync(CancellationToken.None)
                   .ConfigureAwait(false);
         // The tasks still owned by this start of the slot are no longer processed, so that the other agents retry them
@@ -158,7 +172,7 @@ internal sealed class ComputeSlotSupervisor : BackgroundService
       }
 
       logger_.LogWarning("Compute slot {Slot} stopped, restarting it in {Delay}",
-                         slot_,
+                         Slot,
                          RestartDelay);
       try
       {
@@ -172,6 +186,20 @@ internal sealed class ComputeSlotSupervisor : BackgroundService
       }
     }
   }
+
+  /// <summary>
+  ///   Check the health of the slot
+  /// </summary>
+  /// <param name="tag">Kind of health check</param>
+  /// <returns>
+  ///   The health of the pollster of the slot, or unhealthy when the slot does not run
+  /// </returns>
+  public Task<HealthCheckResult> Check(HealthCheckTag tag)
+    => running_ is
+       {
+       } pollster
+         ? pollster.Check(tag)
+         : Task.FromResult(HealthCheckResult.Unhealthy($"Compute slot {Slot} does not run: it waits for its worker or restarts"));
 
   /// <summary>
   ///   Wait until the worker accepts connections on its address

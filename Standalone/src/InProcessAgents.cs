@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
@@ -22,6 +23,8 @@ using System.Threading.Tasks;
 
 using ArmoniK.Core.Common.Pollster;
 using ArmoniK.Core.Common.Pollster.TaskProcessingChecker;
+
+using Microsoft.Extensions.Logging;
 
 namespace ArmoniK.Core.Standalone;
 
@@ -31,19 +34,48 @@ namespace ArmoniK.Core.Standalone;
 /// </summary>
 public sealed class InProcessAgents : ITaskProcessingChecker, ICancelledTaskNotifier
 {
+  private readonly ILogger<InProcessAgents>               logger_;
   private readonly ConcurrentDictionary<string, Pollster> pollsters_ = new();
+
+  /// <summary>
+  ///   Creates the registry of the agents of the process
+  /// </summary>
+  /// <param name="logger">Logger used to report the agents that fail to stop their cancelled tasks</param>
+  public InProcessAgents(ILogger<InProcessAgents> logger)
+    => logger_ = logger;
 
   /// <inheritdoc />
   /// <remarks>
-  ///   The pollster stops its cancelled tasks in process, through a call that takes no cancellation token, so
-  ///   <paramref name="cancellationToken" /> is not used.
+  ///   <para>
+  ///     The pollster stops its cancelled tasks in process, through a call that takes no cancellation token, so
+  ///     <paramref name="cancellationToken" /> is not used.
+  ///   </para>
+  ///   <para>
+  ///     A failure is logged and not thrown, as the HTTP notification ignores the errors of the agent: the task may have
+  ///     completed meanwhile, and the cancellation of the tasks and of the session must still be recorded.
+  ///   </para>
   /// </remarks>
-  public Task NotifyAsync(string            ownerPodId,
-                          CancellationToken cancellationToken)
-    => pollsters_.TryGetValue(ownerPodId,
-                              out var pollster)
-         ? pollster.StopCancelledTask()
-         : Task.CompletedTask;
+  public async Task NotifyAsync(string            ownerPodId,
+                                CancellationToken cancellationToken)
+  {
+    if (!pollsters_.TryGetValue(ownerPodId,
+                                out var pollster))
+    {
+      return;
+    }
+
+    try
+    {
+      await pollster.StopCancelledTask()
+                    .ConfigureAwait(false);
+    }
+    catch (Exception e)
+    {
+      logger_.LogWarning(e,
+                         "The agent {OwnerPodId} failed to stop its cancelled tasks",
+                         ownerPodId);
+    }
+  }
 
   /// <inheritdoc />
   public Task<IReadOnlyCollection<string>> GetProcessingMessageIds(string            taskId,

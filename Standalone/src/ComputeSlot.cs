@@ -52,6 +52,64 @@ internal static class ComputeSlot
   private const int MaxSocketPathLength = 103;
 
   /// <summary>
+  ///   Check the options of the compute slots at startup, before the host serves requests
+  /// </summary>
+  /// <remarks>
+  ///   A slot built from invalid options fails each time it is restarted, while the control plane keeps accepting tasks
+  ///   that no slot runs, so the errors that do not depend on the worker are reported before the host starts.
+  /// </remarks>
+  /// <param name="options">Options of the standalone host</param>
+  /// <param name="dataFolder">Absolute path of the data folder</param>
+  /// <param name="configuration">Configuration of the standalone host</param>
+  /// <exception cref="ArgumentException">An option is invalid; the message names the option and its value</exception>
+  public static void Validate(StandaloneOptions options,
+                              string            dataFolder,
+                              IConfiguration    configuration)
+  {
+    var pollsterOptions = configuration.GetSection(PollsterOptions.SettingSection)
+                                       .Get<PollsterOptions>() ?? new PollsterOptions();
+
+    if (string.IsNullOrEmpty(pollsterOptions.PartitionId))
+    {
+      throw new ArgumentException($"{PollsterOptions.SettingSection}:{nameof(PollsterOptions.PartitionId)} must be set: it is the partition the compute slots process");
+    }
+
+    var computePlane = configuration.GetSection(ComputePlane.SettingSection)
+                                    .Get<ComputePlane>() ?? new ComputePlane();
+
+    if (computePlane.MessageBatchSize < 1)
+    {
+      throw new ArgumentException($"{ComputePlane.SettingSection}:{nameof(ComputePlane.MessageBatchSize)} must be at least 1, got {computePlane.MessageBatchSize}");
+    }
+
+    if (options.SocketType != GrpcSocketType.Tcp)
+    {
+      return;
+    }
+
+    for (var slot = 0; slot < options.Slots; slot++)
+    {
+      foreach (var (name, template) in new[]
+                                       {
+                                         (nameof(StandaloneOptions.WorkerAddress), options.WorkerAddress),
+                                         (nameof(StandaloneOptions.AgentAddress), options.AgentAddress),
+                                       })
+      {
+        var address = Expand(template,
+                             dataFolder,
+                             slot);
+        if (!Uri.TryCreate(address,
+                           UriKind.Absolute,
+                           out var uri) || uri.Port < 0)
+        {
+          throw new
+            ArgumentException($"{StandaloneOptions.SettingSection}:{name} gives '{address}' for slot {slot}, which is not an absolute URI with a port, as the {GrpcSocketType.Tcp} socket type requires");
+        }
+      }
+    }
+  }
+
+  /// <summary>
   ///   Expand the placeholders of an address template
   /// </summary>
   /// <param name="template">Address template, with <c>{data}</c> and <c>{slot}</c> placeholders</param>

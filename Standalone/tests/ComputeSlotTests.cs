@@ -16,6 +16,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 
 using ArmoniK.Api.Common.Options;
@@ -140,4 +141,65 @@ public class ComputeSlotTests
                                   Is.EqualTo(first.OwnerPodName));
                     });
   }
+
+  private static IConfiguration Configuration(params (string key, string value)[] values)
+  {
+    var data = new Dictionary<string, string?>
+               {
+                 ["Pollster:PartitionId"] = "default",
+               };
+    foreach (var (key, value) in values)
+    {
+      data[key] = value;
+    }
+
+    return new ConfigurationBuilder().AddInMemoryCollection(data)
+                                     .Build();
+  }
+
+  [Test]
+  public void ValidateShouldAcceptTheDefaults()
+    => Assert.That(() => ComputeSlot.Validate(new StandaloneOptions(),
+                                              "/data",
+                                              Configuration()),
+                   Throws.Nothing);
+
+  [TestCase("Pollster:PartitionId",
+            "",
+            "Pollster:PartitionId")]
+  [TestCase("ComputePlane:MessageBatchSize",
+            "0",
+            "ComputePlane:MessageBatchSize")]
+  public void ValidateShouldRejectInvalidSlotOptions(string key,
+                                                     string value,
+                                                     string option)
+    => Assert.That(() => ComputeSlot.Validate(new StandaloneOptions(),
+                                              "/data",
+                                              Configuration((key, value))),
+                   Throws.ArgumentException.With.Message.Contains(option));
+
+  [Test]
+  public void ValidateShouldRejectATcpAddressThatIsNotAUri()
+    => Assert.That(() => ComputeSlot.Validate(new StandaloneOptions
+                                              {
+                                                SocketType    = GrpcSocketType.Tcp,
+                                                WorkerAddress = "not a uri {slot}",
+                                                AgentAddress  = "http://localhost:1{slot}081",
+                                              },
+                                              "/data",
+                                              Configuration()),
+                   Throws.ArgumentException.With.Message.Contains("Standalone:WorkerAddress"));
+
+  [Test]
+  public void ValidateShouldAcceptTcpUris()
+    => Assert.That(() => ComputeSlot.Validate(new StandaloneOptions
+                                              {
+                                                Slots         = 2,
+                                                SocketType    = GrpcSocketType.Tcp,
+                                                WorkerAddress = "http://localhost:1{slot}080",
+                                                AgentAddress  = "http://localhost:1{slot}081",
+                                              },
+                                              "/data",
+                                              Configuration()),
+                   Throws.Nothing);
 }
