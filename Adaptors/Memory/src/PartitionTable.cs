@@ -63,11 +63,12 @@ public class PartitionTable : IPartitionTable
             Init: true,
           })
       {
-        // Partitions that already exist are kept, as the database adapters do.
+        // Partitions that already exist are kept, as the PostgreSQL adapter does (the MongoDB adapter replaces them).
+        // Both give the same result when the table is initialized at startup, before any write.
         foreach (var partition in initDatabase_.Partitions)
         {
           partitions_.TryAdd(partition.PartitionId,
-                             partition);
+                             Copy(partition));
         }
       }
 
@@ -87,7 +88,8 @@ public class PartitionTable : IPartitionTable
   public Task CreatePartitionsAsync(IEnumerable<PartitionData> partitions,
                                     CancellationToken          cancellationToken = default)
   {
-    var newPartitions = partitions.ToList();
+    var newPartitions = partitions.Select(Copy)
+                                  .ToList();
 
     lock (lock_)
     {
@@ -119,7 +121,7 @@ public class PartitionTable : IPartitionTable
     {
       return partitions_.TryGetValue(partitionId,
                                      out var partition)
-               ? Task.FromResult(partition)
+               ? Task.FromResult(Copy(partition))
                : throw new PartitionNotFoundException($"Partition '{partitionId}' not found.");
     }
   }
@@ -152,6 +154,7 @@ public class PartitionTable : IPartitionTable
 
     lock (lock_)
     {
+      // Duplicate ids are accepted, as by the PostgreSQL adapter: all the given partitions exist.
       return Task.FromResult(ids.All(partitions_.ContainsKey));
     }
   }
@@ -164,7 +167,7 @@ public class PartitionTable : IPartitionTable
                                                                                            int                                      pageSize,
                                                                                            CancellationToken                        cancellationToken = default)
   {
-    var matching = Snapshot(filter.Compile());
+    var matching = Snapshot(filter.CompileFilter());
     var partitions = matching.OrderByKey(orderField,
                                          ascOrder)
                              .Skip(page * pageSize)
@@ -178,7 +181,7 @@ public class PartitionTable : IPartitionTable
   public IAsyncEnumerable<T> FindPartitionsAsync<T>(Expression<Func<PartitionData, bool>> filter,
                                                     Expression<Func<PartitionData, T>>    selector,
                                                     CancellationToken                     cancellationToken = default)
-    => Snapshot(filter.Compile())
+    => Snapshot(filter.CompileFilter())
        .Select(selector.Compile())
        .ToAsyncEnumerable();
 
@@ -194,7 +197,31 @@ public class PartitionTable : IPartitionTable
     lock (lock_)
     {
       return partitions_.Values.Where(filter)
+                        .Select(Copy)
                         .ToList();
     }
   }
+
+  /// <summary>
+  ///   Copy a partition, so that the stored partitions and the ones given to or returned to callers do not share their
+  ///   mutable collections
+  /// </summary>
+  /// <param name="partition">Partition to copy</param>
+  /// <returns>
+  ///   The copy of the partition
+  /// </returns>
+  /// <remarks>
+  ///   Null collections are kept as they are: partitions deserialized from the configuration can have a null
+  ///   <see cref="PodConfiguration.Configuration" />.
+  /// </remarks>
+  private static PartitionData Copy(PartitionData partition)
+    => partition with
+       {
+         // Null despite the annotations when deserialized
+         // ReSharper disable once ConditionalAccessQualifierIsNonNullableAccordingToAPIContract
+         ParentPartitionIds = partition.ParentPartitionIds?.ToList()!,
+         PodConfiguration = partition.PodConfiguration?.Configuration is null
+                              ? partition.PodConfiguration
+                              : new PodConfiguration(new Dictionary<string, string>(partition.PodConfiguration.Configuration)),
+       };
 }

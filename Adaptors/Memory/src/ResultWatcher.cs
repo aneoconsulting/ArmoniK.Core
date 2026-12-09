@@ -73,7 +73,7 @@ public class ResultWatcher : IResultWatcher
   public Task<IAsyncEnumerable<NewResult>> GetNewResults(Expression<Func<Result, bool>> filter,
                                                          CancellationToken              cancellationToken = default)
   {
-    var compiled = filter.Compile();
+    var compiled = filter.CompileFilter();
     return Task.FromResult(Subscribe((previous,
                                       current) => previous is null && compiled(current)
                                                     ? new NewResult(current.SessionId,
@@ -91,7 +91,7 @@ public class ResultWatcher : IResultWatcher
   public Task<IAsyncEnumerable<ResultOwnerUpdate>> GetResultOwnerUpdates(Expression<Func<Result, bool>> filter,
                                                                          CancellationToken              cancellationToken = default)
   {
-    var compiled = filter.Compile();
+    var compiled = filter.CompileFilter();
     return Task.FromResult(Subscribe((previous,
                                       current) => previous is not null && previous.OwnerTaskId != current.OwnerTaskId && compiled(current)
                                                     ? new ResultOwnerUpdate(current.SessionId,
@@ -106,7 +106,7 @@ public class ResultWatcher : IResultWatcher
   public Task<IAsyncEnumerable<ResultStatusUpdate>> GetResultStatusUpdates(Expression<Func<Result, bool>> filter,
                                                                            CancellationToken              cancellationToken = default)
   {
-    var compiled = filter.Compile();
+    var compiled = filter.CompileFilter();
     return Task.FromResult(Subscribe((previous,
                                       current) => previous is not null && previous.Status != current.Status && compiled(current)
                                                     ? new ResultStatusUpdate(current.SessionId,

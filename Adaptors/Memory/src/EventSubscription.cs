@@ -45,7 +45,9 @@ internal static class EventSubscription
   ///   </para>
   ///   <para>
   ///     The handler is removed when <paramref name="cancellationToken" /> is cancelled, or when the enumeration of the
-  ///     returned enumerable ends.
+  ///     returned enumerable ends. A caller that never enumerates the returned enumerable must cancel
+  ///     <paramref name="cancellationToken" />, otherwise the handler stays subscribed and its channel keeps growing.
+  ///     <c>WatchToGrpc</c> always enumerates it.
   ///   </para>
   /// </remarks>
   /// <typeparam name="TValue">Type of the values stored in the table</typeparam>

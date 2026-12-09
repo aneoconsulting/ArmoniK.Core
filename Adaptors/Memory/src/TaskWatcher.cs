@@ -74,7 +74,7 @@ public class TaskWatcher : ITaskWatcher
   public Task<IAsyncEnumerable<NewTask>> GetNewTasks(Expression<Func<TaskData, bool>> filter,
                                                      CancellationToken                cancellationToken = default)
   {
-    var compiled = filter.Compile();
+    var compiled = filter.CompileFilter();
     return Task.FromResult(Subscribe((previous,
                                       current) => previous is null && compiled(current)
                                                     ? new NewTask(current.SessionId,
@@ -94,7 +94,7 @@ public class TaskWatcher : ITaskWatcher
   public Task<IAsyncEnumerable<TaskStatusUpdate>> GetTaskStatusUpdates(Expression<Func<TaskData, bool>> filter,
                                                                        CancellationToken                cancellationToken = default)
   {
-    var compiled = filter.Compile();
+    var compiled = filter.CompileFilter();
     return Task.FromResult(Subscribe((previous,
                                       current) => previous is not null && previous.Status != current.Status && compiled(current)
                                                     ? new TaskStatusUpdate(current.SessionId,

@@ -222,7 +222,7 @@ public class ResultTable : IResultTable
                                       UpdateDefinition<Result>       updates,
                                       CancellationToken              cancellationToken = default)
   {
-    var compiledFilter = filter.Compile();
+    var compiledFilter = filter.CompileFilter();
 
     lock (lock_)
     {
@@ -401,7 +401,7 @@ public class ResultTable : IResultTable
   /// </returns>
   private List<Result> Snapshot(Expression<Func<Result, bool>> filter)
   {
-    var compiledFilter = filter.Compile();
+    var compiledFilter = filter.CompileFilter();
     lock (lock_)
     {
       return results_.Values.Where(compiledFilter)

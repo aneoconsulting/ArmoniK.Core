@@ -169,8 +169,8 @@ public class EventWatcherTests
     await taskTable_!.CreateTasks([CreateTask("task")])
                      .ConfigureAwait(false);
 
-    // Evaluating this filter throws, since the option does not exist
-    var throwing = await taskWatcher_!.GetTaskStatusUpdates(data => data.Options.Options["missing"] == "value")
+    // Evaluating this filter throws, since a missing option reads as null
+    var throwing = await taskWatcher_!.GetTaskStatusUpdates(data => data.Options.Options["missing"].Length > 0)
                                       .ConfigureAwait(false);
     var updates = await taskWatcher_!.GetTaskStatusUpdates(data => data.SessionId == "SessionId")
                                      .ConfigureAwait(false);
@@ -243,6 +243,20 @@ public class EventWatcherTests
     var updates = await taskWatcher_!.GetTaskStatusUpdates(data => true)
                                      .ConfigureAwait(false);
 
+    // Records the status changes in the order of the writes: the table raises its change events under its lock
+    var written = new List<TaskStatus>();
+
+    void Record(TaskData? previous,
+                TaskData  current)
+    {
+      if (previous?.Status != current.Status)
+      {
+        written.Add(current.Status);
+      }
+    }
+
+    taskTable_.TaskChanged += Record;
+
     // Concurrent writes alternate between two statuses, so that each write changes the status
     var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var tasks = Enumerable.Range(0,
@@ -285,9 +299,85 @@ public class EventWatcherTests
       }
     }
 
-    // In write order, consecutive events never repeat a status, since an event is only produced when the status changes
-    Assert.That(received.Zip(received.Skip(1))
-                        .Where(pair => pair.First == pair.Second),
-                Is.Empty);
+    taskTable_.TaskChanged -= Record;
+
+    Assert.Multiple(() =>
+                    {
+                      // Every status change is reported once, in the order the changes were raised
+                      Assert.That(received,
+                                  Is.EqualTo(written));
+                      // In write order, consecutive events never repeat a status, since each write toggles it: events
+                      // raised outside the lock could be reordered, and would then repeat a status
+                      Assert.That(received.Zip(received.Skip(1))
+                                          .Where(pair => pair.First == pair.Second),
+                                  Is.Empty);
+                    });
+  }
+
+  [Test]
+  public async Task FiltersShouldReadAMissingOptionAsNull()
+  {
+    // "task" has no "key" option, "other" has key=value
+    await taskTable_!.CreateTasks([
+                       CreateTask("task"), CreateTask("other") with
+                                           {
+                                             Options = Options with
+                                                       {
+                                                         Options = new Dictionary<string, string>
+                                                                   {
+                                                                     ["key"] = "value",
+                                                                   },
+                                                       },
+                                           },
+                     ])
+                     .ConfigureAwait(false);
+
+    var equal = await taskWatcher_!.GetTaskStatusUpdates(data => data.Options.Options["key"] == "value")
+                                   .ConfigureAwait(false);
+    var notEqual = await taskWatcher_.GetTaskStatusUpdates(data => data.Options.Options["key"] != "value")
+                                     .ConfigureAwait(false);
+    var notContains = await taskWatcher_.GetTaskStatusUpdates(data => !data.Options.Options["key"]
+                                                                           .Contains("val"))
+                                        .ConfigureAwait(false);
+
+    await SetStatus("task",
+                    TaskStatus.Dispatched)
+      .ConfigureAwait(false);
+    await SetStatus("other",
+                    TaskStatus.Dispatched)
+      .ConfigureAwait(false);
+
+    var (listed, _) = await taskTable_.ListTasksAsync(data => data.Options.Options["key"] != "value",
+                                                      data => data.TaskId,
+                                                      data => data.TaskId,
+                                                      true,
+                                                      0,
+                                                      10)
+                                      .ConfigureAwait(false);
+
+    Assert.Multiple(async () =>
+                    {
+                      // The first event of each watch shows which task matched first
+                      Assert.That((await Take(equal,
+                                              1)
+                                     .ConfigureAwait(false)).Single()
+                                                            .TaskId,
+                                  Is.EqualTo("other"));
+                      Assert.That((await Take(notEqual,
+                                              1)
+                                     .ConfigureAwait(false)).Single()
+                                                            .TaskId,
+                                  Is.EqualTo("task"));
+                      Assert.That((await Take(notContains,
+                                              1)
+                                     .ConfigureAwait(false)).Single()
+                                                            .TaskId,
+                                  Is.EqualTo("task"));
+                      Assert.That(listed,
+                                  Is.EqualTo(new[]
+                                             {
+                                               "task",
+                                             }));
+                    });
   }
 }

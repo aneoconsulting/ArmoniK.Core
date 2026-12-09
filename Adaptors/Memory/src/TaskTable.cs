@@ -257,7 +257,7 @@ public class TaskTable : ITaskTable
                                        bool                              before,
                                        CancellationToken                 cancellationToken = default)
   {
-    var compiledFilter = filter?.Compile();
+    var compiledFilter = filter?.CompileFilter();
 
     TaskData oldTaskData;
     TaskData newTaskData;
@@ -293,7 +293,7 @@ public class TaskTable : ITaskTable
                                     UpdateDefinition<TaskData>       updates,
                                     CancellationToken                cancellationToken = default)
   {
-    var compiledFilter = filter.Compile();
+    var compiledFilter = filter.CompileFilter();
 
     lock (lock_)
     {
@@ -470,7 +470,7 @@ public class TaskTable : ITaskTable
   /// </returns>
   private List<TaskData> Snapshot(Expression<Func<TaskData, bool>>? filter)
   {
-    var compiledFilter = filter?.Compile();
+    var compiledFilter = filter?.CompileFilter();
     lock (lock_)
     {
       return compiledFilter is null

@@ -139,7 +139,7 @@ public class SessionTable : ISessionTable
                                                   bool                                 before            = false,
                                                   CancellationToken                    cancellationToken = default)
   {
-    var compiledFilter = filter?.Compile();
+    var compiledFilter = filter?.CompileFilter();
 
     lock (lock_)
     {
@@ -171,7 +171,7 @@ public class SessionTable : ISessionTable
   /// </returns>
   private List<SessionData> Snapshot(Expression<Func<SessionData, bool>> filter)
   {
-    var compiledFilter = filter.Compile();
+    var compiledFilter = filter.CompileFilter();
     lock (lock_)
     {
       return sessions_.Values.Where(compiledFilter)

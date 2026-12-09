@@ -61,7 +61,8 @@ public class AuthenticationTable : IAuthenticationTable
             Init: true,
           })
       {
-        // Entries that already exist are kept, as the database adapters do.
+        // Entries that already exist are kept, as the PostgreSQL adapter does (the MongoDB adapter replaces them).
+        // Both give the same result when the table is initialized at startup, before any write.
         foreach (var role in initDatabase_.Roles)
         {
           roles_.TryAdd(role.RoleId,
