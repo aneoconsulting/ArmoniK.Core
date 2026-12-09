@@ -939,12 +939,9 @@ public sealed class TaskHandler : IAsyncDisposable
                          "SessionId for the task coming from message queue was not found, delete message from queue and abort task");
       await TaskLifeCycleHelper.AbortTaskAsync(taskTable_,
                                                resultTable_,
-                                               objectStorage_,
-                                               submitterOptions_,
                                                taskData_,
                                                OutputStatus.Error,
-                                               "Session was not found",
-                                               logger_)
+                                               "Session was not found")
                                .ConfigureAwait(false);
 
       return AcquisitionStatus.SessionNotFound;

@@ -1435,6 +1435,91 @@ public class TaskLifeCycleHelperTest
                     });
   }
 
+  [TestCase(true,
+            OutputStatus.Success,
+            ResultStatus.DeletedData)]
+  [TestCase(true,
+            OutputStatus.Error,
+            ResultStatus.Completed)]
+  [TestCase(true,
+            OutputStatus.Timeout,
+            ResultStatus.Completed)]
+  [TestCase(false,
+            OutputStatus.Success,
+            ResultStatus.Completed)]
+  [TestCase(false,
+            OutputStatus.Error,
+            ResultStatus.Completed)]
+  [TestCase(false,
+            OutputStatus.Timeout,
+            ResultStatus.Completed)]
+  public async Task PayloadShouldOnlyBeDeletedAfterSuccess(bool         deletePayload,
+                                                           OutputStatus status,
+                                                           ResultStatus expectedStatus)
+  {
+    using var holder = new Holder();
+
+    var options = new Injection.Options.Submitter
+                  {
+                    DefaultPartition = Holder.Partition,
+                    DeletePayload    = deletePayload,
+                  };
+
+    var taskData = await holder.TaskTable.FindTasksAsync(data => data.DataDependencies == new List<string>(),
+                                                         data => data)
+                               .FirstAsync()
+                               .ConfigureAwait(false);
+
+    taskData = await holder.TaskTable.UpdateOneTask(taskData.TaskId,
+                                                    null,
+                                                    new UpdateDefinition<TaskData>().Set(td => td.Status,
+                                                                                         TaskStatus.Processing))
+                           .ConfigureAwait(false);
+
+    var payload = await holder.ResultTable.GetResult(taskData!.PayloadId)
+                              .ConfigureAwait(false);
+
+    Assert.That(payload.Status,
+                Is.EqualTo(ResultStatus.Completed));
+
+    if (status == OutputStatus.Success)
+    {
+      await TaskLifeCycleHelper.CompleteTaskAsync(holder.TaskTable,
+                                                  holder.ResultTable,
+                                                  holder.ObjectStorage,
+                                                  options,
+                                                  taskData,
+                                                  holder.TaskTable.Logger)
+                               .ConfigureAwait(false);
+    }
+    else
+    {
+      await TaskLifeCycleHelper.AbortTaskAsync(holder.TaskTable,
+                                               holder.ResultTable,
+                                               taskData,
+                                               status,
+                                               "task failed")
+                               .ConfigureAwait(false);
+    }
+
+    var payloadAfter = await holder.ResultTable.GetResult(taskData.PayloadId)
+                                   .ConfigureAwait(false);
+
+    Assert.That(payloadAfter.Status,
+                Is.EqualTo(expectedStatus));
+
+    if (expectedStatus == ResultStatus.Completed)
+    {
+      var data = await holder.ObjectStorage.GetValuesAsync(payloadAfter.OpaqueId)
+                             .SelectMany(chunk => chunk.ToAsyncEnumerable())
+                             .ToArrayAsync()
+                             .ConfigureAwait(false);
+
+      Assert.That(Encoding.ASCII.GetString(data),
+                  Is.EqualTo("Payload1Payload2"));
+    }
+  }
+
   public enum CrashState
   {
     Processing,

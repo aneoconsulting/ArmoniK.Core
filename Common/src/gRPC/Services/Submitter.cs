@@ -554,12 +554,9 @@ public class Submitter : ISubmitter
                                                                                   cancellationToken),
                  (OutputStatus.Timeout or OutputStatus.Error, _) => TaskLifeCycleHelper.AbortTaskAsync(taskTable_,
                                                                                                        resultTable_,
-                                                                                                       objectStorage_,
-                                                                                                       submitterOptions_,
                                                                                                        taskData,
                                                                                                        output.Status,
                                                                                                        output.Error,
-                                                                                                       logger_,
                                                                                                        cancellationToken),
                  _ => throw new ArgumentOutOfRangeException(),
                };
