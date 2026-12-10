@@ -2650,7 +2650,7 @@ public class TaskHandlerTest
     var folder   = agentHandler.Agent.Folder;
     File.WriteAllText(Path.Combine(folder,
                                    outputId),
-                      new ReadOnlySpan<char>());
+                      "abc");
     File.WriteAllText(Path.Combine(folder,
                                    "test.txt"),
                       new ReadOnlySpan<char>());
@@ -2674,6 +2674,19 @@ public class TaskHandlerTest
                                                taskData.PayloadId),
                                   Path.Combine(cache.FullName,
                                                outputId),
+                                }));
+    // Moved, not copied: the task folder is deleted at the end of the task.
+    Assert.That(File.Exists(Path.Combine(folder,
+                                         outputId)),
+                Is.False);
+    Assert.That(File.ReadAllText(Path.Combine(cache.FullName,
+                                              outputId)),
+                Is.EqualTo("abc"));
+    // The queue learns which outputs are in the cache, with their sizes.
+    Assert.That(sqmh.Outputs,
+                Is.EquivalentTo(new[]
+                                {
+                                  (outputId, 3L),
                                 }));
 
     Assert.That(await testServiceProvider.TaskTable.GetTaskStatus(taskId)
@@ -2764,6 +2777,9 @@ public class TaskHandlerTest
 
     Assert.That(cache.EnumerateFiles(),
                 Is.Empty);
+    Assert.That(sqmh.Outputs,
+                Is.Null,
+                "no output is declared to the queue without a cache");
 
     Assert.That(await testServiceProvider.TaskTable.GetTaskStatus(taskId)
                                          .ConfigureAwait(false),

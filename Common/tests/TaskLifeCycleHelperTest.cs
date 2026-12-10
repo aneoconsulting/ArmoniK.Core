@@ -20,6 +20,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -38,6 +39,8 @@ using Google.Protobuf.WellKnownTypes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging.Abstractions;
+
+using Moq;
 
 using NUnit.Framework;
 
@@ -438,6 +441,43 @@ public class TaskLifeCycleHelperTest
 
     Assert.That(sizes.Values,
                 Has.Some.GreaterThan(0));
+  }
+
+  [Test]
+  public async Task MessagesGoWithoutDependenciesWhenTheirSizesCannotBeRead()
+  {
+    using var holder = new Holder();
+
+    var readyTasks = await holder.TaskTable.FindTasksAsync(data => data.SessionId == holder.Session,
+                                                           ReadyTask.Selector)
+                                 .ToListAsync()
+                                 .ConfigureAwait(false);
+    Assert.That(readyTasks,
+                Is.Not.Empty);
+
+    var resultTable = new Mock<IResultTable>();
+    resultTable.Setup(table => table.GetResults(It.IsAny<Expression<Func<Result, bool>>>(),
+                                                It.IsAny<Expression<Func<Result, It.IsAnyType>>>(),
+                                                It.IsAny<CancellationToken>()))
+               .Throws(new TimeoutException("database unreachable"));
+
+    var messages = await TaskLifeCycleHelper.ToMessagesAsync(resultTable.Object,
+                                                             new DependencyAwareQueue(),
+                                                             readyTasks,
+                                                             NullLogger.Instance,
+                                                             CancellationToken.None)
+                                            .ConfigureAwait(false);
+
+    resultTable.Verify(table => table.GetResults(It.IsAny<Expression<Func<Result, bool>>>(),
+                                                 It.IsAny<Expression<Func<Result, It.IsAnyType>>>(),
+                                                 It.IsAny<CancellationToken>()),
+                       Times.Once);
+    Assert.That(messages.Select(message => message.TaskId),
+                Is.EqualTo(readyTasks.Select(task => task.TaskId)),
+                "every task is still enqueued");
+    Assert.That(messages.Select(message => message.Dependencies),
+                Is.All.Null,
+                "a placement hint only: the tasks go without it");
   }
 
   [Test]
