@@ -36,7 +36,6 @@ using ArmoniK.Utils;
 using Google.Protobuf.WellKnownTypes;
 
 using Microsoft.Extensions.DependencyInjection;
-
 using Microsoft.Extensions.Logging.Abstractions;
 
 using NUnit.Framework;

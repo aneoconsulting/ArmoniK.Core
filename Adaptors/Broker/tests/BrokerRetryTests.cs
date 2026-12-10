@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+using System.Diagnostics;
 using System.Net;
 using System.Text;
 
@@ -57,7 +58,7 @@ public class BrokerRetryTests
   /// </summary>
   private async Task<List<TimeSpan>> Serve(IReadOnlyList<(HttpStatusCode Status, string? RetryAfter)> answers)
   {
-    var watch    = System.Diagnostics.Stopwatch.StartNew();
+    var watch    = Stopwatch.StartNew();
     var arrivals = new List<TimeSpan>();
     foreach (var (status, retryAfter) in answers)
     {
@@ -103,11 +104,8 @@ public class BrokerRetryTests
   [Test]
   public async Task RetryAfterIsRespected()
   {
-    var push = BuildPush(new ServiceCollection());
-    var server = Serve([
-                         (HttpStatusCode.ServiceUnavailable, "1"),
-                         (HttpStatusCode.NoContent, null),
-                       ]);
+    var push   = BuildPush(new ServiceCollection());
+    var server = Serve([(HttpStatusCode.ServiceUnavailable, "1"), (HttpStatusCode.NoContent, null)]);
     await push.PushMessagesAsync([
                                    new MessageData("t1",
                                                    "s1",

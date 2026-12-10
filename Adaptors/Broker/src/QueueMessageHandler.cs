@@ -55,36 +55,6 @@ internal sealed class QueueMessageHandler : IQueueMessageHandler
     autoRenewLease_.Start();
   }
 
-  private async Task RenewLease(CancellationToken cancellationToken)
-  {
-    if (lost_)
-    {
-      return;
-    }
-
-    try
-    {
-      if (!await client_.RenewAsync(MessageId,
-                                    renewPeriod_,
-                                    cancellationToken)
-                        .ConfigureAwait(false))
-      {
-        // The message designates no current distribution any more: stop renewing it.
-        lost_ = true;
-        logger_.LogWarning("Broker no longer holds message {MessageId} of task {TaskId}",
-                           MessageId,
-                           TaskId);
-      }
-    }
-    catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-    {
-      logger_.LogWarning(e,
-                         "Lease renewal of broker message {MessageId} of task {TaskId} failed",
-                         MessageId,
-                         TaskId);
-    }
-  }
-
   /// <summary>
   ///   Kept only with <see cref="Broker.Affinity" />: the broker ignores the outputs otherwise.
   /// </summary>
@@ -168,14 +138,49 @@ internal sealed class QueueMessageHandler : IQueueMessageHandler
     }
   }
 
+  private async Task RenewLease(CancellationToken cancellationToken)
+  {
+    if (lost_)
+    {
+      return;
+    }
+
+    try
+    {
+      if (!await client_.RenewAsync(MessageId,
+                                    renewPeriod_,
+                                    cancellationToken)
+                        .ConfigureAwait(false))
+      {
+        // The message designates no current distribution any more: stop renewing it.
+        lost_ = true;
+        logger_.LogWarning("Broker no longer holds message {MessageId} of task {TaskId}",
+                           MessageId,
+                           TaskId);
+      }
+    }
+    catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+    {
+      logger_.LogWarning(e,
+                         "Lease renewal of broker message {MessageId} of task {TaskId} failed",
+                         MessageId,
+                         TaskId);
+    }
+  }
+
   private BrokerClient.OutputsBody? OutputsBody()
   {
-    if (outputs_ is not { Count: > 0 })
+    if (outputs_ is not
+        {
+          Count: > 0,
+        })
     {
       return null;
     }
 
-    return Affinity.Select(outputs_) is { } a
+    return Affinity.Select(outputs_) is
+           {
+           } a
              ? new BrokerClient.OutputsBody(a.Hashes,
                                             a.WireSizes())
              : null;

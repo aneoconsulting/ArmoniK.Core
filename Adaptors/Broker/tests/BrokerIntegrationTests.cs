@@ -24,6 +24,7 @@ using ArmoniK.Core.Base.DataStructures;
 
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -64,11 +65,11 @@ public class BrokerIntegrationTests
     }
   }
 
-  private string?          binary_;
-  private int              port_;
-  private Process?         server_;
-  private IPushQueueStorage push_     = null!;
-  private IPullQueueStorage pull_     = null!;
+  private string?           binary_;
+  private int               port_;
+  private Process?          server_;
+  private IPushQueueStorage push_ = null!;
+  private IPullQueueStorage pull_ = null!;
   private ServiceProvider?  provider_;
 
   /// <summary>
@@ -141,7 +142,7 @@ public class BrokerIntegrationTests
                  RedirectStandardOutput = true,
                  RedirectStandardError  = true,
                };
-    info.Environment["BROKER_LISTEN"] = $"127.0.0.1:{port_}";
+    info.Environment["BROKER_LISTEN"]   = $"127.0.0.1:{port_}";
     info.Environment["BROKER_LEASE_MS"] = "3000";
     foreach (var (key, value) in environment ?? new Dictionary<string, string>())
     {
@@ -173,7 +174,10 @@ public class BrokerIntegrationTests
 
   private void StopServer()
   {
-    if (server_ is { HasExited: false })
+    if (server_ is
+        {
+          HasExited: false,
+        })
     {
       server_.Kill();
       server_.WaitForExit();
@@ -229,7 +233,7 @@ public class BrokerIntegrationTests
     for (var i = 0; i < attempts && got.Count < max; i++)
     {
       await foreach (var h in pull_.PullMessagesAsync("part",
-                                                     max - got.Count))
+                                                      max - got.Count))
       {
         got.Add(h);
       }
@@ -285,7 +289,7 @@ public class BrokerIntegrationTests
     {
       var batch = new List<IQueueMessageHandler>();
       await foreach (var h in pull_.PullMessagesAsync("part",
-                                                     5))
+                                                      5))
       {
         batch.Add(h);
       }
@@ -336,7 +340,10 @@ public class BrokerIntegrationTests
   [Test]
   public async Task PostponedMessagesComeBack()
   {
-    await push_.PushMessagesAsync([Message("t", "s1")],
+    await push_.PushMessagesAsync([
+                                    Message("t",
+                                            "s1"),
+                                  ],
                                   "part");
     var first = (await PullAll(1)).Single();
     first.Status = QueueMessageStatus.Postponed;
@@ -383,7 +390,10 @@ public class BrokerIntegrationTests
   [Test]
   public async Task PullSurvivesServerRestart()
   {
-    await push_.PushMessagesAsync([Message("before", "s1")],
+    await push_.PushMessagesAsync([
+                                    Message("before",
+                                            "s1"),
+                                  ],
                                   "part");
     var held = (await PullAll(1)).Single();
 
@@ -393,14 +403,17 @@ public class BrokerIntegrationTests
                               1),
                 Is.Empty);
     Assert.That((await pull_.Check(HealthCheckTag.Liveness)).Status,
-                Is.EqualTo(Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Healthy));
+                Is.EqualTo(HealthStatus.Healthy));
 
     await StartServer();
     // The token of the previous epoch is acknowledged without error.
     held.Status = QueueMessageStatus.Processed;
     await held.DisposeAsync();
 
-    await push_.PushMessagesAsync([Message("after", "s1")],
+    await push_.PushMessagesAsync([
+                                    Message("after",
+                                            "s1"),
+                                  ],
                                   "part");
     var got = await PullAll(1,
                             10);
@@ -413,7 +426,10 @@ public class BrokerIntegrationTests
   public async Task HeldMessagesOutliveTheirLease()
   {
     // The test server lease is 3 s; the handler renews its message every second.
-    await push_.PushMessagesAsync([Message("long", "s1")],
+    await push_.PushMessagesAsync([
+                                    Message("long",
+                                            "s1"),
+                                  ],
                                   "part");
     var held = (await PullAll(1)).Single();
     await Task.Delay(TimeSpan.FromSeconds(5));
@@ -428,7 +444,10 @@ public class BrokerIntegrationTests
   [Test]
   public async Task SettlementOfAStaleTokenIsReportedAsIgnored()
   {
-    await push_.PushMessagesAsync([Message("once", "s1")],
+    await push_.PushMessagesAsync([
+                                    Message("once",
+                                            "s1"),
+                                  ],
                                   "part");
     var h      = (await PullAll(1)).Single();
     var client = provider_!.GetRequiredService<BrokerClient>();

@@ -49,8 +49,8 @@ internal sealed class RetryHandler : DelegatingHandler
                                                                        .AddRetry(new RetryStrategyOptions<HttpResponseMessage>
                                                                                  {
                                                                                    ShouldHandle = new PredicateBuilder<HttpResponseMessage>()
-                                                                                                  .HandleResult(r => r.StatusCode is HttpStatusCode.TooManyRequests
-                                                                                                                                     or HttpStatusCode.ServiceUnavailable)
+                                                                                                  .HandleResult(r => r.StatusCode is HttpStatusCode.TooManyRequests or
+                                                                                                                                     HttpStatusCode.ServiceUnavailable)
                                                                                                   .Handle<HttpRequestException>()
                                                                                                   .Handle<TimeoutRejectedException>(),
                                                                                    MaxRetryAttempts = int.MaxValue,
@@ -58,13 +58,21 @@ internal sealed class RetryHandler : DelegatingHandler
                                                                                    UseJitter        = true,
                                                                                    Delay            = Protocol.BackoffMin,
                                                                                    MaxDelay         = Protocol.BackoffMax,
-                                                                                   DelayGenerator = args => ValueTask.FromResult(args.Outcome.Result?.Headers.RetryAfter switch
-                                                                                                                                 {
-                                                                                                                                   { Delta: { } delta } => delta,
-                                                                                                                                   { Date: { } date } => date -
-                                                                                                                                                         DateTimeOffset.UtcNow,
-                                                                                                                                   _ => (TimeSpan?)null,
-                                                                                                                                 }),
+                                                                                   DelayGenerator =
+                                                                                     args => ValueTask.FromResult(args.Outcome.Result?.Headers.RetryAfter switch
+                                                                                                                  {
+                                                                                                                    {
+                                                                                                                      Delta:
+                                                                                                                      {
+                                                                                                                      } delta,
+                                                                                                                    } => delta,
+                                                                                                                    {
+                                                                                                                      Date:
+                                                                                                                      {
+                                                                                                                      } date,
+                                                                                                                    } => date - DateTimeOffset.UtcNow,
+                                                                                                                    _ => (TimeSpan?)null,
+                                                                                                                  }),
                                                                                    OnRetry = args =>
                                                                                              {
                                                                                                logger.LogWarning(args.Outcome.Exception,

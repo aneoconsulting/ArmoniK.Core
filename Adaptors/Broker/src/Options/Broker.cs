@@ -28,6 +28,27 @@ namespace ArmoniK.Core.Adapters.Broker;
 public class Broker
 {
   /// <summary>
+  ///   Where the adapter finds the identifier of the cache the agent fills, when <see cref="NodeId" /> is empty.
+  /// </summary>
+  public enum IdSource
+  {
+    /// <summary>
+    ///   Host name of the container, the pod name under Kubernetes: a cache per agent.
+    /// </summary>
+    HostName,
+
+    /// <summary>
+    ///   IPv4 address of the container, as the Pollster identifies its agent: a cache per agent.
+    /// </summary>
+    Ip,
+
+    /// <summary>
+    ///   <c>NODE_NAME</c> environment variable, to inject from <c>spec.nodeName</c>: a cache shared by the agents of a node.
+    /// </summary>
+    NodeName,
+  }
+
+  /// <summary>
   ///   The name of the configuration section.
   /// </summary>
   public const string SettingSection = nameof(Broker);
@@ -109,25 +130,4 @@ public class Broker
   ///   disabled by default, the broker then serves each priority in FIFO order.
   /// </summary>
   public bool Affinity { get; set; }
-
-  /// <summary>
-  ///   Where the adapter finds the identifier of the cache the agent fills, when <see cref="NodeId" /> is empty.
-  /// </summary>
-  public enum IdSource
-  {
-    /// <summary>
-    ///   Host name of the container, the pod name under Kubernetes: a cache per agent.
-    /// </summary>
-    HostName,
-
-    /// <summary>
-    ///   IPv4 address of the container, as the Pollster identifies its agent: a cache per agent.
-    /// </summary>
-    Ip,
-
-    /// <summary>
-    ///   <c>NODE_NAME</c> environment variable, to inject from <c>spec.nodeName</c>: a cache shared by the agents of a node.
-    /// </summary>
-    NodeName,
-  }
 }

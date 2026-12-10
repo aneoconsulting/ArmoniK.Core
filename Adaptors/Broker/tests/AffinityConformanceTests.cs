@@ -50,8 +50,8 @@ public class AffinityConformanceTests
   public void HashMatchesReference()
   {
     foreach (var v in Vectors()
-               .GetProperty("hash")
-               .EnumerateArray())
+                      .GetProperty("hash")
+                      .EnumerateArray())
     {
       Assert.That(Affinity.Hash(v.GetProperty("id")
                                  .GetString()!),
@@ -66,8 +66,8 @@ public class AffinityConformanceTests
   public void EncodeMatchesReference()
   {
     foreach (var v in Vectors()
-               .GetProperty("encode")
-               .EnumerateArray())
+                      .GetProperty("encode")
+                      .EnumerateArray())
     {
       var size = ulong.Parse(v.GetProperty("size")
                               .GetString()!);
@@ -110,8 +110,8 @@ public class AffinityConformanceTests
   public void SelectMatchesReference()
   {
     foreach (var v in Vectors()
-               .GetProperty("select")
-               .EnumerateArray())
+                      .GetProperty("select")
+                      .EnumerateArray())
     {
       var name = v.GetProperty("name")
                   .GetString();

@@ -30,11 +30,11 @@ namespace ArmoniK.Core.Adapters.Broker;
 
 internal class PullQueueStorage : IPullQueueStorage
 {
-  private readonly BrokerClient           client_;
+  private readonly BrokerClient              client_;
   private readonly ILogger<PullQueueStorage> logger_;
   private          bool                      isInitialized_;
 
-  public PullQueueStorage(BrokerClient           client,
+  public PullQueueStorage(BrokerClient              client,
                           ILogger<PullQueueStorage> logger)
   {
     client_ = client;

@@ -45,20 +45,20 @@ public record ReadyTask(string        TaskId,
   ///   Selector translated by every task table implementation, reading the payload and the data dependencies.
   /// </summary>
   public static readonly Expression<Func<TaskData, ReadyTask>> Selector = data => new ReadyTask(data.TaskId,
-                                                                                                   data.SessionId,
-                                                                                                   data.Options,
-                                                                                                   data.PayloadId,
-                                                                                                   data.DataDependencies);
+                                                                                                data.SessionId,
+                                                                                                data.Options,
+                                                                                                data.PayloadId,
+                                                                                                data.DataDependencies);
 
   /// <summary>
   ///   Selector translated by every task table implementation, reading only what the queue message needs:
   ///   <see cref="PayloadId" /> is empty and <see cref="DataDependencies" /> has no element.
   /// </summary>
   public static readonly Expression<Func<TaskData, ReadyTask>> MessageSelector = data => new ReadyTask(data.TaskId,
-                                                                                                          data.SessionId,
-                                                                                                          data.Options,
-                                                                                                          "",
-                                                                                                          NoDependencies);
+                                                                                                       data.SessionId,
+                                                                                                       data.Options,
+                                                                                                       "",
+                                                                                                       NoDependencies);
 
   /// <summary>
   ///   The selector suited to the queue: the data dependencies are read only for a queue that uses them,

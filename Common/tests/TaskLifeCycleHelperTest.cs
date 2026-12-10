@@ -24,8 +24,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-using ArmoniK.Api.gRPC.V1;
 using ArmoniK.Core.Base;
+using ArmoniK.Core.Base.DataStructures;
 using ArmoniK.Core.Common.Exceptions;
 using ArmoniK.Core.Common.gRPC.Convertors;
 using ArmoniK.Core.Common.gRPC.Services;
@@ -36,12 +36,14 @@ using ArmoniK.Utils;
 using Google.Protobuf.WellKnownTypes;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using NUnit.Framework;
 
 using ResultStatus = ArmoniK.Core.Common.Storage.ResultStatus;
 using SessionStatus = ArmoniK.Core.Common.Storage.SessionStatus;
+using TaskOptions = ArmoniK.Api.gRPC.V1.TaskOptions;
 using TaskRequest = ArmoniK.Core.Common.gRPC.Services.TaskRequest;
 using TaskStatus = ArmoniK.Core.Common.Storage.TaskStatus;
 using Type = System.Type;
@@ -321,7 +323,7 @@ public class TaskLifeCycleHelperTest
   /// </summary>
   private sealed class DependencyAwareQueue : IPushQueueStorage
   {
-    public readonly List<Base.DataStructures.MessageData> Messages = new();
+    public readonly List<MessageData> Messages = new();
 
     public bool UsesDataDependencies
       => true;
@@ -329,16 +331,16 @@ public class TaskLifeCycleHelperTest
     public int MaxPriority
       => 10;
 
-    public Task PushMessagesAsync(IEnumerable<Base.DataStructures.MessageData> messages,
-                                  string                                       partitionId,
-                                  CancellationToken                            cancellationToken = default)
+    public Task PushMessagesAsync(IEnumerable<MessageData> messages,
+                                  string                   partitionId,
+                                  CancellationToken        cancellationToken = default)
     {
       Messages.AddRange(messages);
       return Task.CompletedTask;
     }
 
-    public Task<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult> Check(Base.DataStructures.HealthCheckTag tag)
-      => Task.FromResult(Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Healthy());
+    public Task<HealthCheckResult> Check(HealthCheckTag tag)
+      => Task.FromResult(HealthCheckResult.Healthy());
 
     public Task Init(CancellationToken cancellationToken)
       => Task.CompletedTask;
