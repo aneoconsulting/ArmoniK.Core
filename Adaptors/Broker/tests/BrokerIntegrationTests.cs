@@ -467,8 +467,39 @@ public class BrokerIntegrationTests
     await h.DisposeAsync();
   }
 
-  [Test]
-  public async Task OutputsAreAcceptedAtAck()
+  /// <summary>
+  ///   Data hashes the broker remembers for the nodes of the partition, as its metrics show them.
+  /// </summary>
+  private async Task<long> MirrorEntries()
+  {
+    using var http    = new HttpClient();
+    var       metrics = await http.GetStringAsync($"http://127.0.0.1:{port_}/metrics");
+    var line = metrics.Split('\n')
+                      .SingleOrDefault(l => l.StartsWith("broker_partition_mirror_entries{partition=\"part\"}"));
+    return line is null
+             ? 0
+             : long.Parse(line.Split(' ')
+                              .Last());
+  }
+
+  /// <summary>
+  ///   Waits for the gauge, refreshed by the broker every second, to reach the expected value.
+  /// </summary>
+  private async Task<long> MirrorEntriesReach(long expected)
+  {
+    var entries = await MirrorEntries();
+    for (var i = 0; i < 50 && entries != expected; i++)
+    {
+      await Task.Delay(100);
+      entries = await MirrorEntries();
+    }
+
+    return entries;
+  }
+
+  [TestCase(true)]
+  [TestCase(false)]
+  public async Task OutputsAreAcceptedAtAck(bool outputs)
   {
     await push_.PushMessagesAsync([
                                     Message("producer",
@@ -479,11 +510,24 @@ public class BrokerIntegrationTests
                                   ],
                                   "part");
     var h = (await PullAll(1)).Single();
-    h.SetOutputs([("out", 1L << 20)]);
+    // The dependency is in the mirror of node-a from its delivery.
+    Assert.That(await MirrorEntriesReach(1),
+                Is.EqualTo(1));
+    if (outputs)
+    {
+      h.SetOutputs([("out", 1L << 20)]);
+    }
+
     h.Status = QueueMessageStatus.Processed;
     await h.DisposeAsync();
     Assert.That(await PullAll(1,
                               1),
                 Is.Empty);
+    // The output declared at the acknowledgement joins it.
+    var expected = outputs
+                     ? 2
+                     : 1;
+    Assert.That(await MirrorEntriesReach(expected),
+                Is.EqualTo(expected));
   }
 }
