@@ -30,6 +30,7 @@ internal sealed class QueueMessageHandler : IQueueMessageHandler
 {
   private readonly Heart        autoRenewLease_;
   private readonly BrokerClient client_;
+  private readonly TimeSpan     lease_;
   private readonly ILogger      logger_;
   private readonly TimeSpan     renewPeriod_;
   private          int          disposed_;
@@ -44,6 +45,7 @@ internal sealed class QueueMessageHandler : IQueueMessageHandler
   {
     client_           = client;
     logger_           = logger;
+    lease_            = lease;
     MessageId         = message.Token;
     TaskId            = message.TaskId;
     ReceptionDateTime = DateTime.UtcNow;
@@ -106,14 +108,16 @@ internal sealed class QueueMessageHandler : IQueueMessageHandler
         case QueueMessageStatus.Failed:
         case QueueMessageStatus.Running:
         case QueueMessageStatus.Postponed:
-          applied = await client_.NackAsync(MessageId)
+          applied = await client_.NackAsync(MessageId,
+                                            lease_)
                                  .ConfigureAwait(false);
           break;
         case QueueMessageStatus.Cancelled:
         case QueueMessageStatus.Processed:
         case QueueMessageStatus.Poisonous:
           applied = await client_.AckAsync(MessageId,
-                                           OutputsBody())
+                                           OutputsBody(),
+                                           lease_)
                                  .ConfigureAwait(false);
           break;
         default:

@@ -41,7 +41,10 @@ internal static class NodeIdentity
     var id = options.NodeIdSource switch
              {
                Broker.IdSource.HostName => Dns.GetHostName(),
-               Broker.IdSource.Ip       => LocalIpFinder.LocalIpv4Address(),
+               // The fallback of LocalIpFinder when no interface has an address: the same for every agent.
+               Broker.IdSource.Ip => LocalIpFinder.LocalIpv4Address() is var ip && ip != IPAddress.Loopback.ToString()
+                                       ? ip
+                                       : null,
                Broker.IdSource.NodeName => Environment.GetEnvironmentVariable("NODE_NAME"),
                _                        => throw new ArgumentOutOfRangeException(nameof(options)),
              };

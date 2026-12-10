@@ -17,6 +17,7 @@
 
 using System;
 using System.Net.Http;
+using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 
@@ -47,6 +48,13 @@ public class QueueBuilder : IDependencyInjectionBuildable
   /// </summary>
   private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
 
+  /// <summary>
+  ///   Bounds Polly puts on a timeout strategy; checked here so that a wrong value fails at startup.
+  /// </summary>
+  private static readonly TimeSpan MinTimeout = TimeSpan.FromMilliseconds(10);
+
+  private static readonly TimeSpan MaxTimeout = TimeSpan.FromDays(1);
+
   /// <inheritdoc />
   public void Build(IServiceCollection   serviceCollection,
                     ConfigurationManager configuration,
@@ -64,13 +72,43 @@ public class QueueBuilder : IDependencyInjectionBuildable
         InvalidOperationException($"{Broker.SettingSection}:{nameof(Broker.CacheCapacityBytes)} must be positive with {Broker.SettingSection}:{nameof(Broker.Affinity)}");
     }
 
-    if (options.Affinity)
+    if (options.PullWait <= TimeSpan.Zero)
     {
-      // Resolved once, at startup: a source that gives nothing fails here rather than at the first pull.
-      options.NodeId = NodeIdentity.Resolve(options);
-      logger.LogInformation("Broker affinity declares node {NodeId}",
-                            options.NodeId);
+      throw new InvalidOperationException($"{Broker.SettingSection}:{nameof(Broker.PullWait)} must be positive");
     }
+
+    foreach (var (name, value) in new[]
+                                  {
+                                    (nameof(Broker.RequestTimeout), options.RequestTimeout),
+                                    (nameof(Broker.MaxRetryDuration), options.MaxRetryDuration),
+                                  })
+    {
+      if (value < MinTimeout || value > MaxTimeout)
+      {
+        throw new InvalidOperationException($"{Broker.SettingSection}:{name} must be between {MinTimeout} and {MaxTimeout}");
+      }
+    }
+
+    if (options.MaxBatchItems < 1)
+    {
+      throw new InvalidOperationException($"{Broker.SettingSection}:{nameof(Broker.MaxBatchItems)} must be at least 1");
+    }
+
+    // Read at startup, so that a missing or invalid file fails here rather than at the first request.
+    var clientCertificates = string.IsNullOrEmpty(options.ClientCertificateFile)
+                               ? null
+                               : new X509CertificateCollection
+                                 {
+                                   X509Certificate2.CreateFromPemFile(options.ClientCertificateFile,
+                                                                      string.IsNullOrEmpty(options.ClientKeyFile)
+                                                                        ? null
+                                                                        : options.ClientKeyFile),
+                                 };
+    var validation = string.IsNullOrEmpty(options.CaFile)
+                       ? null
+                       : CertificateValidator.CreateCallback(options.CaFile,
+                                                             options.AllowHostMismatch,
+                                                             logger);
 
     serviceCollection.AddSingleton(options);
     // Request logging is removed: the Pollster long polls in a loop, which would log several lines per second at Information.
@@ -80,8 +118,8 @@ public class QueueBuilder : IDependencyInjectionBuildable
                                       client.BaseAddress = new Uri(options.Endpoint.TrimEnd('/') + "/");
                                       client.Timeout     = Timeout.InfiniteTimeSpan;
                                     })
-                     .ConfigurePrimaryHttpMessageHandler(sp => CreateHandler(options,
-                                                                             sp.GetRequiredService<ILogger<BrokerClient>>()))
+                     .ConfigurePrimaryHttpMessageHandler(() => CreateHandler(clientCertificates,
+                                                                             validation))
                      .AddHttpMessageHandler<RetryHandler>()
                      .RemoveAllLoggers();
     serviceCollection.AddTransient<RetryHandler>();
@@ -90,8 +128,8 @@ public class QueueBuilder : IDependencyInjectionBuildable
     serviceCollection.AddSingleton<IPushQueueStorage, PushQueueStorage>();
   }
 
-  private static SocketsHttpHandler CreateHandler(Broker  options,
-                                                  ILogger logger)
+  private static SocketsHttpHandler CreateHandler(X509CertificateCollection?           clientCertificates,
+                                                  RemoteCertificateValidationCallback? validation)
   {
     var handler = new SocketsHttpHandler
                   {
@@ -102,22 +140,14 @@ public class QueueBuilder : IDependencyInjectionBuildable
                     ConnectTimeout                 = ConnectTimeout,
                   };
 
-    if (!string.IsNullOrEmpty(options.ClientCertificateFile))
+    if (clientCertificates is not null)
     {
-      handler.SslOptions.ClientCertificates = new X509CertificateCollection
-                                              {
-                                                X509Certificate2.CreateFromPemFile(options.ClientCertificateFile,
-                                                                                   string.IsNullOrEmpty(options.ClientKeyFile)
-                                                                                     ? null
-                                                                                     : options.ClientKeyFile),
-                                              };
+      handler.SslOptions.ClientCertificates = clientCertificates;
     }
 
-    if (!string.IsNullOrEmpty(options.CaFile))
+    if (validation is not null)
     {
-      handler.SslOptions.RemoteCertificateValidationCallback = CertificateValidator.CreateCallback(options.CaFile,
-                                                                                                   options.AllowHostMismatch,
-                                                                                                   logger);
+      handler.SslOptions.RemoteCertificateValidationCallback = validation;
     }
 
     return handler;
