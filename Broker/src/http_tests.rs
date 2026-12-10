@@ -447,3 +447,72 @@ async fn direct_pull_and_ack_answer_as_the_router() {
         (StatusCode::OK, json!({ "applied": 1, "ignored": 0 }))
     );
 }
+
+#[tokio::test]
+async fn every_route_refuses_a_body_beyond_the_limit_with_413() {
+    let mut cfg = Config::for_tests();
+    cfg.max_body_bytes = 1_024;
+    let (app, _) = app_with(cfg);
+    let big = json!({ "padding": "x".repeat(2_048) });
+    for uri in [
+        "/v1/partitions/p/messages",
+        "/v1/partitions/p/pull",
+        "/v1/renew",
+        "/v1/ack",
+        "/v1/nack",
+    ] {
+        let (s, v, _) = call(&app, Method::POST, uri, Some(big.clone())).await;
+        assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE, "{uri}: {v}");
+    }
+}
+
+#[tokio::test]
+async fn a_full_actor_queue_is_503_overloaded_with_retry_after() {
+    let (app, reg) = app();
+    let p = reg.get_or_create("p").unwrap();
+    // The actor has not run yet on this single thread runtime: its queue fills up.
+    let mut replies = Vec::new();
+    loop {
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        match p.send(crate::actor::Command::Peek { reply }) {
+            Ok(()) => replies.push(rx),
+            Err(crate::error::ApiError::Overloaded) => break,
+            Err(e) => panic!("unexpected {e:?}"),
+        }
+    }
+    for (method, uri, body) in [
+        (
+            Method::POST,
+            "/v1/partitions/p/messages",
+            Some(json!({ "key": "k", "priority": 1, "items": [{ "task_id": "t" }] })),
+        ),
+        (Method::POST, "/v1/partitions/p/pull", Some(json!({}))),
+        (Method::GET, "/v1/partitions/p/stats", None),
+    ] {
+        let (s, v, h) = call(&app, method, uri, body).await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{uri}: {v}");
+        assert_eq!(v["title"], "overloaded", "{uri}: {v}");
+        assert_eq!(h.get("retry-after").unwrap(), "1", "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn health_is_503_while_shutting_down() {
+    let (app, reg) = app();
+    let (s, v, _) = call(&app, Method::GET, "/v1/health", None).await;
+    assert_eq!((s, &v["status"]), (StatusCode::OK, &json!("ok")));
+    reg.shutdown();
+    let (s, v, _) = call(&app, Method::GET, "/v1/health", None).await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(v["status"], "shutting-down");
+    let (s, v, h) = call(
+        &app,
+        Method::POST,
+        "/v1/partitions/p/messages",
+        Some(json!({ "key": "k", "priority": 1, "items": [{ "task_id": "t" }] })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{v}");
+    assert_eq!(v["title"], "shutting-down");
+    assert_eq!(h.get("retry-after").unwrap(), "1");
+}

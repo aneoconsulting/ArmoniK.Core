@@ -9,7 +9,14 @@ strict priorities (1 to 16) inside a session, leases renewed per message, and ta
 - C# client, loaded as a queue adapter: `Adaptors/Broker/`
 
 No persistence: a restart loses the queue content. Tasks stay in the database; resume them by pausing
-then resuming the affected sessions.
+then resuming the affected sessions. The release build aborts on a panic, so that a failed partition
+restarts the whole process instead of answering `503` for good.
+
+`armonik-broker health` probes the server for a container health check: it requests `/v1/health` on
+`BROKER_HEALTH_LISTEN` if set, otherwise on `BROKER_LISTEN`. Behind TLS, set `BROKER_HEALTH_LISTEN`
+(a cleartext listener serving only `/v1/health` and `/metrics`): the subcommand speaks cleartext only,
+and refuses to probe a TLS listener. Kubernetes `httpGet` probes and Prometheus scrapes use the same
+listener when mutual TLS is on.
 
 ## Build and test
 

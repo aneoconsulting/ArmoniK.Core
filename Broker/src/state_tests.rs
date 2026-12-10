@@ -64,7 +64,7 @@ fn fairness_with_single_message_pulls() {
         let key = got[0].task_id.split('-').next().unwrap().to_string();
         *served.entry(key).or_default() += 1;
         ack1(&mut s, &got[0], 1);
-        s.check();
+        s.check_alone();
     }
     // Equal share whatever the priority: 1000 pulls over 50 keys.
     assert!(served.values().all(|&n| n == 20), "{served:?}");
@@ -101,7 +101,7 @@ fn higher_priority_first_within_key() {
         got.iter().map(|d| d.task_id.as_str()).collect::<Vec<_>>(),
         ["high", "low"]
     );
-    s.check();
+    s.check_alone();
 }
 
 #[test]
@@ -131,7 +131,7 @@ fn token_never_acknowledges_another_distribution() {
     assert_eq!(tok(&third).slot, tok(&second).slot);
     assert_eq!(ack1(&mut s, &second, 0), (0, 1));
     assert_eq!(ack1(&mut s, &third, 0), (1, 0));
-    s.check();
+    s.check_alone();
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn every_eligibility_transition_wakes_sleepers() {
     s.tick(42_000);
     s.serve_waiters(42_000);
     assert_eq!(rx.try_recv().unwrap()[0].task_id, second.task_id);
-    s.check();
+    s.check_alone();
 }
 
 #[test]
@@ -205,7 +205,7 @@ fn vanished_waiter_returns_messages_at_the_head() {
     assert_eq!(s.stats(10, None, 0).ready, 1);
     let got = s.pull(c, 1, 0);
     assert_eq!(got[0].attempts, 1);
-    s.check();
+    s.check_alone();
 }
 
 #[test]
@@ -235,7 +235,7 @@ fn undelivered_pull_returns_to_the_head_unchanged() {
             .load(std::sync::atomic::Ordering::Relaxed),
         0
     );
-    s.check();
+    s.check_alone();
 }
 
 #[test]
@@ -276,7 +276,7 @@ fn message_not_named_by_renew_expires() {
     assert_eq!(again.task_id, lost.task_id);
     assert_eq!(ack1(&mut s, lost, 31_000), (0, 1));
     assert_eq!(ack1(&mut s, kept, 31_000), (1, 0));
-    s.check();
+    s.check_alone();
 }
 
 #[test]
@@ -299,7 +299,7 @@ fn backpressure_is_decided_by_the_actor_all_or_nothing() {
         ack1(&mut s, &d, 0);
     }
     assert_eq!(s.held_for_tests(), (0, 1));
-    s.check();
+    s.check_alone();
 }
 
 #[test]
@@ -347,13 +347,103 @@ fn forgotten_node_keeps_its_mirror_while_in_flight() {
     s.tick(late);
     assert!(s.node_mirror_len_for_tests(n1).is_some());
     ack1(&mut s, &d, late);
-    // Nothing in flight any more: the next sweep drops it; a new pull revives it.
-    let later = late + crate::state::SWEEP_MS;
+    // Nothing in flight any more: a sweep past both the forget delay and the longest
+    // sleep frees it; a new pull declares it again, reusing the index.
+    let cfg = Config::for_tests();
+    let later = late.max(cfg.max_wait_ms + crate::state::SWEEP_MS) + crate::state::SWEEP_MS;
     s.tick(later);
     assert_eq!(s.node_mirror_len_for_tests(n1), None);
-    assert_eq!(s.node(&decl, later), n1, "same index");
+    s.check_alone();
+    assert_eq!(s.node(&decl, later), n1, "index reused");
     assert!(s.node_mirror_len_for_tests(n1).is_some());
-    s.check();
+    s.check_alone();
+}
+
+#[test]
+fn forgotten_nodes_are_freed_and_their_indices_reused() {
+    // A forget delay shorter than the longest sleep.
+    let mut cfg = Config::for_tests();
+    cfg.node_forget_ms = 1_000;
+    cfg.max_wait_ms = 10_000;
+    let mut s = state_with(cfg.clone());
+    let decl = |id: &str| NodeDecl {
+        id: Some(id.into()),
+        ..Default::default()
+    };
+    let a = s.node(&decl("a"), 0);
+    let b = s.node(&decl("b"), 0);
+    // A sleeping pull of a outlives the forget delay: a is not freed before its deadline.
+    let (tx, _rx) = oneshot::channel();
+    s.add_waiter(a, 1, cfg.max_wait_ms, 0, tx);
+    let mut now = cfg.node_forget_ms + crate::state::SWEEP_MS;
+    s.tick(now);
+    assert!(
+        s.node_mirror_len_for_tests(a).is_some(),
+        "freed under a sleeping pull"
+    );
+    s.check_alone();
+    // Pods come and go: one name per pod, the table must not grow.
+    now += cfg.max_wait_ms + 2 * crate::state::SWEEP_MS;
+    s.tick(now);
+    s.check_alone();
+    for i in 0..100 {
+        let n = s.node(&decl(&format!("pod-{i}")), now);
+        assert!(n == a || n == b, "index {n} not reused");
+        now += cfg.node_forget_ms.max(cfg.max_wait_ms) + 2 * crate::state::SWEEP_MS;
+        s.tick(now);
+        s.check_alone();
+    }
+}
+
+#[test]
+fn a_renewal_extends_the_lease_from_the_renewal() {
+    let mut s = state();
+    let lease = Config::for_tests().lease_ms;
+    enq(&mut s, "k", 1, 1, 0);
+    let c = s.node(&NodeDecl::default(), 0);
+    let d = s.pull(c, 1, 0).remove(0);
+    s.tick(lease - 1);
+    assert!(s.renew(&[tok(&d)], lease - 1).is_empty());
+    s.tick(2 * lease - 2);
+    assert!(s.inspect(&tok(&d), 2 * lease - 2).is_in_flight());
+    s.check_alone();
+    s.tick(2 * lease);
+    assert!(!s.inspect(&tok(&d), 2 * lease).is_in_flight());
+    s.check_alone();
+}
+
+#[test]
+fn idle_partitions_give_their_blocks_back() {
+    let cfg = Config::for_tests();
+    // Three blocks for four partitions.
+    let globals = Arc::new(Globals::new(3 * TEST_BLOCK, TEST_BLOCK));
+    let mut parts: Vec<PartitionState> = (0..4)
+        .map(|i| {
+            PartitionState::new(
+                i,
+                format!("p{i}"),
+                EPOCH,
+                Arc::new(cfg.clone()),
+                globals.clone(),
+            )
+        })
+        .collect();
+    let c = parts[0].node(&NodeDecl::default(), 0);
+    for (i, p) in parts.iter_mut().take(3).enumerate() {
+        p.enqueue("k", 1, items(&format!("x{i}"), 1), 0, 0).unwrap();
+        for d in p.pull(c, 1, 0) {
+            ack1(p, &d, 0);
+        }
+        p.check();
+    }
+    // Empty, but each still keeps a spare block until the next sweep.
+    assert!(parts[3].enqueue("k", 1, items("y", 1), 0, 0).is_err());
+    let now = crate::state::SWEEP_MS + 1;
+    for p in parts.iter_mut().take(3) {
+        p.tick(now);
+        assert_eq!(p.held_for_tests(), (0, 0));
+    }
+    assert!(parts[3].enqueue("k", 1, items("y", 1), 0, now).is_ok());
 }
 
 #[test]
@@ -389,7 +479,7 @@ fn delayed_and_backoff() {
     assert!(s.pull(c, 1, 7_999).is_empty());
     s.tick(8_000);
     assert_eq!(s.pull(c, 1, 8_000).len(), 1);
-    s.check();
+    s.check_alone();
 }
 
 #[test]
@@ -405,7 +495,7 @@ fn key_reserve_evicts_only_free_keys() {
     assert!(s.enqueue("c", 1, items("c", 1), 0, 0).is_err());
     ack1(&mut s, &da, 0);
     enq(&mut s, "c", 1, 1, 0);
-    s.check();
+    s.check_alone();
 }
 
 #[test]
@@ -523,7 +613,7 @@ fn affinity_prefers_candidates_with_local_data() {
         load(&c.affinity_dep_bytes),
         big + affinity::decode(affinity::encode(10)) as u64
     );
-    s.check();
+    s.check_alone();
 }
 
 /// A partition whose node n1 holds "hot", behind a head that needs data no node holds.
@@ -599,7 +689,7 @@ fn affinity_passes_over_the_head_of_a_queue_for_a_bounded_number_of_pulls() {
     }
     // Passed over by five pulls, served by the sixth.
     assert_eq!(served_at, Some(5));
-    s.check();
+    s.check_alone();
 }
 
 #[test]
@@ -610,7 +700,7 @@ fn a_pull_serving_several_messages_passes_over_the_head_once() {
     assert!(first.iter().all(|d| d.task_id == "hot"), "one pass so far");
     let second = s.pull(n1, 3, 0);
     assert_eq!(second[1].task_id, "cold", "the second pull is the bound");
-    s.check();
+    s.check_alone();
 }
 
 #[test]
@@ -679,7 +769,7 @@ fn undone_delivery_withdraws_its_dependencies_from_the_mirror() {
             .load(std::sync::atomic::Ordering::Relaxed),
         1
     );
-    s.check();
+    s.check_alone();
 }
 
 #[test]
@@ -819,9 +909,10 @@ proptest! {
         let mut s = state_with(cfg);
         let mut now = 0u64;
         // One pull without affinity and two nodes, so that the leases of nodes are exercised.
-        let nodes: Vec<u32> = [None, Some("n1"), Some("n2")]
+        // Every pull declares its node again, as the actor does: a node may be freed in between.
+        let decls: Vec<NodeDecl> = [None, Some("n1"), Some("n2")]
             .iter()
-            .map(|id| s.node(&NodeDecl { id: id.map(str::to_string), ..Default::default() }, 0))
+            .map(|id| NodeDecl { id: id.map(str::to_string), ..Default::default() })
             .collect();
         let mut held: Vec<Delivered> = Vec::new();
         let mut spent: Vec<Delivered> = Vec::new();
@@ -838,7 +929,8 @@ proptest! {
                     }
                 }
                 Op::Pull(c, n) => {
-                    held.extend(s.pull(nodes[c as usize], n as usize, now));
+                    let node = s.node(&decls[c as usize], now);
+                    held.extend(s.pull(node, n as usize, now));
                 }
                 Op::Ack(i) if !held.is_empty() => {
                     let d = held.remove(i as usize % held.len());
@@ -853,10 +945,14 @@ proptest! {
                     spent.push(d);
                 }
                 Op::Tick(dt) => {
-                    now += u64::from(dt);
+                    // Within a lease of the last renewal: every held message must survive.
+                    now += u64::from(dt) % lease_ms;
                     let held_tokens: Vec<Token> = held.iter().map(tok).collect();
                     s.renew(&held_tokens, now);
                     s.tick(now);
+                    for d in &held {
+                        prop_assert!(s.inspect(&tok(d), now).is_in_flight(), "a renewed lease expired");
+                    }
                 }
                 Op::Expire(dt) => {
                     now += lease_ms + 1 + u64::from(dt);
@@ -873,9 +969,10 @@ proptest! {
                 }
                 Op::Sleep(c, wait) => {
                     let (tx, rx) = oneshot::channel();
-                    let got = s.pull(nodes[c as usize], 1, now);
+                    let node = s.node(&decls[c as usize], now);
+                    let got = s.pull(node, 1, now);
                     if got.is_empty() {
-                        s.add_waiter(nodes[c as usize], 1, u64::from(wait), now, tx);
+                        s.add_waiter(node, 1, u64::from(wait), now, tx);
                         sleeping.push((now + u64::from(wait), rx));
                     } else {
                         held.extend(got);
@@ -901,10 +998,11 @@ proptest! {
             sleeping = still;
             // A message no longer in flight (its lease expired) is redelivered under another token: the old
             // one must not settle it (StaleAck).
+            // Only Expire may lose one, which the assertions above check.
             let (alive, lost): (Vec<_>, Vec<_>) = held.drain(..).partition(|d| s.inspect(&tok(d), now).is_in_flight());
             held = alive;
             spent.extend(lost);
-            s.check();
+            s.check_alone();
         }
         prop_assert_eq!(s.held_for_tests().0, enqueued - acked);
     }

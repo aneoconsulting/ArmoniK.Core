@@ -102,13 +102,15 @@ struct Lease {
     d_next: u32,
 }
 
-/// A node declared by a pull. Its index is never reused, so that leases and sleeping
-/// pulls can hold it; forgetting a node only drops its mirror, the costly part.
+/// A node declared by a pull. Leases and sleeping pulls hold its index: a node is freed,
+/// and its index reused, only once nothing of it is in flight and it has not pulled for
+/// longer than any pull can sleep (see `sweep`).
 struct Node {
     name: Box<str>,
     mirror: Option<crate::mirror::Mirror>,
     in_flight: u32,
     last_used_ms: u64,
+    freed: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -231,6 +233,7 @@ pub struct PartitionState {
     newest: u32,
 
     nodes: Vec<Node>,
+    free_nodes: Vec<u32>,
     node_index: Map<Box<str>, u32>,
     /// Sleeping pulls, served oldest first, each answered empty at its own deadline.
     waiters: Sleepers<Waiter>,
@@ -274,6 +277,7 @@ impl PartitionState {
             oldest: NIL,
             newest: NIL,
             nodes: Vec::new(),
+            free_nodes: Vec::new(),
             node_index: Map::default(),
             waiters: Sleepers::new(cfg.max_wait_ms, 0),
             delayed: BinaryHeap::new(),
@@ -598,13 +602,23 @@ impl PartitionState {
         let n = match self.node_index.get(id) {
             Some(&n) => n,
             None => {
-                self.nodes.push(Node {
+                let node = Node {
                     name: id.into(),
                     mirror: None,
                     in_flight: 0,
                     last_used_ms: now,
-                });
-                let n = (self.nodes.len() - 1) as u32;
+                    freed: false,
+                };
+                let n = match self.free_nodes.pop() {
+                    Some(n) => {
+                        self.nodes[n as usize] = node;
+                        n
+                    }
+                    None => {
+                        self.nodes.push(node);
+                        (self.nodes.len() - 1) as u32
+                    }
+                };
                 self.node_index.insert(id.into(), n);
                 n
             }
@@ -1086,12 +1100,26 @@ impl PartitionState {
                 self.release_key(k);
             }
         }
-        // Nodes that stopped pulling lose their mirror, once nothing of theirs is in flight.
-        let forget = self.cfg.node_forget_ms;
-        for n in &mut self.nodes {
-            if n.in_flight == 0 && n.last_used_ms + forget <= now {
+        // Nodes that stopped pulling are forgotten, once nothing of theirs is in flight: with
+        // a node per pod, the table would otherwise grow with every pod ever created. A
+        // sleeping pull holds the index of its node until its deadline, at most `max_wait_ms`
+        // after the node last pulled, hence the floor.
+        let forget = self.cfg.node_forget_ms.max(self.cfg.max_wait_ms + SWEEP_MS);
+        for i in 0..self.nodes.len() {
+            let n = &mut self.nodes[i];
+            if !n.freed && n.in_flight == 0 && n.last_used_ms.saturating_add(forget) <= now {
+                self.node_index.remove(&n.name);
+                n.name = "".into();
                 n.mirror = None;
+                n.freed = true;
+                self.free_nodes.push(i as u32);
             }
+        }
+        // An idle partition gives back its spare block: with many partitions and a small
+        // pool, idle partitions would otherwise keep every block while holding nothing.
+        if self.held == 0 && self.blocks > 0 {
+            self.globals.pool.give(self.blocks);
+            self.blocks = 0;
         }
         self.update_gauges();
     }
@@ -1342,6 +1370,37 @@ impl PartitionState {
         );
         let per_node: u64 = self.nodes.iter().map(|n| u64::from(n.in_flight)).sum();
         assert_eq!(per_node, with_node);
+        for (i, n) in self.nodes.iter().enumerate() {
+            let i = i as u32;
+            if n.freed {
+                assert_eq!(n.in_flight, 0, "a freed node holds nothing");
+                assert!(n.mirror.is_none());
+            } else {
+                assert_eq!(self.node_index.get(&n.name), Some(&i), "index of node {i}");
+            }
+            assert_eq!(
+                n.freed,
+                self.free_nodes.contains(&i),
+                "free list of node {i}"
+            );
+        }
+        assert_eq!(
+            self.node_index.len() + self.free_nodes.len(),
+            self.nodes.len()
+        );
         self.waiters.check();
+    }
+
+    /// [`check`](Self::check), plus the global pool when this partition is its only user:
+    /// every block is either free or held here.
+    #[cfg(test)]
+    pub fn check_alone(&self) {
+        self.check();
+        let pool = &self.globals.pool;
+        assert_eq!(
+            pool.free_for_tests() + self.blocks,
+            pool.total_for_tests(),
+            "blocks are conserved"
+        );
     }
 }

@@ -66,3 +66,6 @@ harness = false
 [profile.release]
 lto = "thin"
 codegen-units = 1
+# A panic in a partition actor would leave the partition answering 503 for good while the
+# process looks healthy: the queue is in memory, so stopping and restarting loses nothing more.
+panic = "abort"

@@ -42,12 +42,15 @@ const WAIT_SLACK: Duration = Duration::from_secs(5);
 pub struct App {
     reg: Reg,
     router: Router,
+    /// Whether pull and ack take the direct path; false on the health listener.
+    hot: bool,
 }
 
 pub fn app(reg: Reg) -> App {
     App {
         router: router(reg.clone()),
         reg,
+        hot: true,
     }
 }
 
@@ -93,7 +96,7 @@ where
     }
 
     fn call(&mut self, req: Request<B>) -> Self::Future {
-        let Some(hot) = hot_route(&req) else {
+        let Some(hot) = hot_route(&req).filter(|_| self.hot) else {
             let mut router = self.router.clone();
             return Box::pin(async move { router.call(req).await });
         };
@@ -145,6 +148,19 @@ pub fn router(reg: Reg) -> Router {
             epoch_header,
         ))
         .with_state(reg)
+}
+
+/// Service of the cleartext health listener (`BROKER_HEALTH_LISTEN`): health and metrics only.
+pub fn health_app(reg: Reg) -> App {
+    App {
+        router: Router::new()
+            .route("/v1/health", get(health))
+            .route("/metrics", get(metrics))
+            .fallback(fallback)
+            .with_state(reg.clone()),
+        reg,
+        hot: false,
+    }
 }
 
 async fn epoch_header(State(reg): State<Reg>, mut resp: Response) -> Response {
