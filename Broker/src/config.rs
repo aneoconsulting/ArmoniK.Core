@@ -99,6 +99,12 @@ pub struct Config {
     pub max_reorder_pulls: u32,
     /// Data hashes remembered per node (its mirror, what the broker believes the node
     /// holds in its cache); the least recently used are forgotten beyond.
+    ///
+    /// Sizing: a full mirror of 250 000 entries takes about 9 MB (16 bytes per entry, plus a
+    /// hash index of 524 288 buckets of 9 bytes). There is one mirror per
+    /// (node, partition) pair that pulled within `node_forget_ms`, so the bound is
+    /// `nodes x partitions x 9 MB` at the default (a mirror only grows to its bound when
+    /// that node runs that many distinct data hashes).
     #[arg(long, env = "BROKER_MIRROR_ENTRIES", default_value_t = 250_000)]
     pub mirror_entries: usize,
     /// Worth, in bytes, of finding any dependency local, added to its size in the score:
