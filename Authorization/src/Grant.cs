@@ -38,11 +38,14 @@ public sealed record GrantDefinition(string  Id,
 /// <param name="Id">Identifier of the grant</param>
 /// <param name="Principal">Principal of the grant</param>
 /// <param name="PermissionSet">Permission set of the grant</param>
-/// <param name="Condition">Condition of the grant, null for a grant without condition</param>
+/// <param name="Condition">
+///   Condition of the grant, <see cref="Authorization.Condition.Always" /> for a grant without
+///   condition
+/// </param>
 public sealed record Grant(string        Id,
                            Principal     Principal,
                            PermissionSet PermissionSet,
-                           Condition?    Condition);
+                           Condition     Condition);
 
 /// <summary>
 ///   Checks a grant before it is stored or used, so that a grant that can never match anything is refused rather than
@@ -78,7 +81,7 @@ public static class GrantValidator
                    Principal.Explain(definition.Principal));
     }
 
-    foreach (var literal in condition?.Terms.OfType<LiteralInCreatedUnder>() ?? Enumerable.Empty<LiteralInCreatedUnder>())
+    foreach (var literal in condition.Terms.OfType<LiteralInCreatedUnder>())
     {
       if (!Principal.TryParse(literal.Principal,
                               out _))
@@ -93,7 +96,7 @@ public static class GrantValidator
                    set,
                    condition);
 
-    if (principal.Kind == PrincipalKind.Everyone && condition is not null && condition.Terms.Any(term => term is GrantPrincipalInCreatedUnder) &&
+    if (principal.Kind == PrincipalKind.Everyone && condition.Terms.Any(term => term is GrantPrincipalInCreatedUnder) &&
         !condition.Terms.Any(term => term is OwnerIsCaller or CallerInSharedWith or CallerInDelegatedTo))
     {
       throw Refuse(definition,
@@ -107,11 +110,11 @@ public static class GrantValidator
                      condition);
   }
 
-  private static Condition? ParseCondition(GrantDefinition definition)
+  private static Condition ParseCondition(GrantDefinition definition)
   {
     if (definition.Condition is null)
     {
-      return null;
+      return Condition.Always;
     }
 
     try
@@ -128,7 +131,7 @@ public static class GrantValidator
 
   private static void CheckReachable(GrantDefinition definition,
                                      PermissionSet   set,
-                                     Condition?      condition)
+                                     Condition       condition)
   {
     var permissions = set.Permissions;
 
@@ -138,7 +141,7 @@ public static class GrantValidator
                         $"permission set '{set.Name}' is empty");
     }
 
-    if (condition is null)
+    if (condition.IsAlways)
     {
       return;
     }

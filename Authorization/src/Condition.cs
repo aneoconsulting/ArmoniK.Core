@@ -217,23 +217,22 @@ public sealed record PartitionIs(string Partition) : Term
 }
 
 /// <summary>
-///   A condition: terms joined by <c>&amp;&amp;</c>, all of which must hold
+///   A condition: terms joined by <c>&amp;&amp;</c>, all of which must hold. Without terms, it always holds
 /// </summary>
 public sealed class Condition : IEquatable<Condition>
 {
   internal Condition(IReadOnlyList<Term> terms)
-  {
-    if (terms.Count == 0)
-    {
-      throw new ArgumentException("A condition has at least one term",
-                                  nameof(terms));
-    }
+    => Terms = terms;
 
-    Terms = terms;
-  }
+  /// <summary>The condition without terms, which always holds: that of a grant written without condition</summary>
+  public static Condition Always { get; } = new([]);
 
   /// <summary>The terms, in the order they were written</summary>
   public IReadOnlyList<Term> Terms { get; }
+
+  /// <summary>Whether the condition has no term, and thus always holds</summary>
+  public bool IsAlways
+    => Terms.Count == 0;
 
   /// <summary>Whether a term reads the session</summary>
   public bool ReadsSession

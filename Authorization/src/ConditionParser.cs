@@ -57,7 +57,7 @@ internal static class ConditionParser
 
     if (tokens.Count == 0)
     {
-      throw new InvalidConditionException("A condition cannot be empty: omit it to write a grant without condition");
+      return Condition.Always;
     }
 
     var terms = new List<Term>();

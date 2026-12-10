@@ -313,7 +313,10 @@ public static class AuthorizationConfiguration
     var grants = configured.Select(option => new GrantDefinition(option.Id,
                                                                  option.Principal,
                                                                  option.PermissionSet,
-                                                                 option.Condition))
+                                                                 // A blank condition is stored as none, so that a grant without condition has one spelling
+                                                                 string.IsNullOrWhiteSpace(option.Condition)
+                                                                   ? null
+                                                                   : option.Condition))
                            .ToList();
 
     if (grants.Any(grant => string.IsNullOrWhiteSpace(grant.Id)))

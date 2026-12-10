@@ -179,7 +179,7 @@ public sealed class DecisionEngine
   public bool HoldsUnconditionally(Caller     caller,
                                    Permission permission)
     => Held(caller)
-      .Any(grant => grant.Condition is null && grant.PermissionSet.Permissions.Contains(permission));
+      .Any(grant => grant.Condition.IsAlways && grant.PermissionSet.Permissions.Contains(permission));
 
   /// <summary>
   ///   Decide an operation on a session, or on a task or a data object of that session
@@ -309,13 +309,13 @@ public sealed class DecisionEngine
                  .Where(grant => grant.PermissionSet.Permissions.Contains(permission))
                  .ToList();
 
-    if (grants.Any(grant => grant.Condition is null))
+    if (grants.Any(grant => grant.Condition.IsAlways))
     {
       return _ => true;
     }
 
-    return Authorization.SessionPredicate.Any(grants.Where(grant => grant.Condition!.ReadsSession)
-                                                    .Select(grant => Authorization.SessionPredicate.FromCondition(grant.Condition!,
+    return Authorization.SessionPredicate.Any(grants.Where(grant => grant.Condition.ReadsSession)
+                                                    .Select(grant => Authorization.SessionPredicate.FromCondition(grant.Condition,
                                                                                                                   fields,
                                                                                                                   caller.Identity.Value,
                                                                                                                   grant.Principal.Value)));
@@ -332,15 +332,15 @@ public sealed class DecisionEngine
                  .Where(grant => grant.PermissionSet.Permissions.Contains(Permission.PartitionRead))
                  .ToList();
 
-    if (grants.Any(grant => grant.Condition is null))
+    if (grants.Any(grant => grant.Condition.IsAlways))
     {
       return new PartitionFilter(true,
                                  new HashSet<string>());
     }
 
     return new PartitionFilter(false,
-                               grants.Where(grant => !grant.Condition!.ReadsSession)
-                                     .SelectMany(grant => grant.Condition!.Terms.OfType<PartitionIs>())
+                               grants.Where(grant => !grant.Condition.ReadsSession)
+                                     .SelectMany(grant => grant.Condition.Terms.OfType<PartitionIs>())
                                      .Select(term => term.Partition)
                                      .ToHashSet(StringComparer.Ordinal));
   }
@@ -364,7 +364,7 @@ public sealed class DecisionEngine
                                      .OrderBy(name => name,
                                               StringComparer.Ordinal)
                                      .ToList(),
-                                 held.SelectMany(grant => grant.PermissionSet.Permissions.Select(permission => permission.Name + "@" + (grant.Condition is null
+                                 held.SelectMany(grant => grant.PermissionSet.Permissions.Select(permission => permission.Name + "@" + (grant.Condition.IsAlways
                                                                                                                                           ? "cluster"
                                                                                                                                           : grant.Condition
                                                                                                                                                  .Render(withLiterals))))
@@ -377,7 +377,7 @@ public sealed class DecisionEngine
   private static bool Holds(Grant         grant,
                             SessionFacts? session,
                             RequestFacts  request)
-    => grant.Condition is null || grant.Condition.Eval(session,
-                                                       request,
-                                                       grant.Principal.Value);
+    => grant.Condition.Eval(session,
+                            request,
+                            grant.Principal.Value);
 }

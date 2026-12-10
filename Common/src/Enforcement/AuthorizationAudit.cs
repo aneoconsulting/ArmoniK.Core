@@ -85,7 +85,9 @@ public class AuthorizationAudit
                                                                                   grant.Principal.Value,
                                                                                   grant.PermissionSet.Name,
                                                                                   grant.PermissionSet.Version,
-                                                                                  grant.Condition?.ToString()))
+                                                                                  grant.Condition.IsAlways
+                                                                                    ? null
+                                                                                    : grant.Condition.ToString()))
                                                   .ToList()));
   }
 

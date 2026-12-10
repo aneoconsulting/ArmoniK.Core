@@ -157,13 +157,21 @@ public class GrantValidatorTests
                 Is.EqualTo(Principal.Parse("role:modelling-team")));
     Assert.That(grant.PermissionSet,
                 Is.SameAs(ExampleSets.SessionOwn));
-    Assert.That(grant.Condition!.ToString(),
+    Assert.That(grant.Condition.ToString(),
                 Is.EqualTo(Ownership));
   }
 
-  [TestCase("session.owner = request.caller")]
+  [TestCase(null)]
   [TestCase("")]
   [TestCase(" ")]
+  public void AGrantWithoutConditionOrWithAnEmptyOneAppliesEverywhere(string? condition)
+    => Assert.That(Validate("role:admins",
+                            "access-admin",
+                            condition)
+                   .Condition.IsAlways,
+                   Is.True);
+
+  [TestCase("session.owner = request.caller")]
   [TestCase("session.createdUnder == request.caller")]
   public void AConditionOutsideTheGrammarIsMalformed(string condition)
     => AssertRefused("role:team",

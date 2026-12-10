@@ -75,10 +75,6 @@ public class ConditionTests
                             .ToString(),
                    Is.EqualTo(canonical));
 
-  [TestCase("",
-            "empty")]
-  [TestCase("   ",
-            "empty")]
   [TestCase("request.caller == session.owner",
             "not a supported form")]
   [TestCase("session.owner == \"oid:alice\"",
@@ -128,6 +124,21 @@ public class ConditionTests
     => Assert.That(() => Condition.Parse(text),
                    Throws.InstanceOf<InvalidConditionException>()
                          .With.Message.Contains(message));
+
+  [TestCase("")]
+  [TestCase("   ")]
+  public void AnEmptyConditionAlwaysHolds(string text)
+  {
+    var condition = Condition.Parse(text);
+
+    Assert.That(condition.IsAlways,
+                Is.True);
+    Assert.That(condition.Eval(null,
+                               new RequestFacts("oid:x",
+                                                null),
+                               "role:a"),
+                Is.True);
+  }
 
   private static IEnumerable<TestCaseData> InvisibleLiterals()
     => GrantValidatorTests.InvisibleNames.Select(name => new TestCaseData($"request.partition == \"{name.Text}\"").SetArgDisplayNames(name.Name));

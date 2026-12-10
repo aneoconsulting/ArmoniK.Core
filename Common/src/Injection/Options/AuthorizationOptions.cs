@@ -129,7 +129,7 @@ public class GrantOption
   /// <summary>Name of the permission set given</summary>
   public string PermissionSet { get; set; } = "";
 
-  /// <summary>Condition the grant is given under, absent for none; an empty condition is refused</summary>
+  /// <summary>Condition the grant is given under; absent, empty or blank for none</summary>
   public string? Condition { get; set; }
 }
 

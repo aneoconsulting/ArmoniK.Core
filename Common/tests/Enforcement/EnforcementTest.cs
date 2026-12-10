@@ -475,6 +475,24 @@ public class MethodAuthorizationTest
 [TestFixture(TestOf = typeof(AuthorizationConfiguration))]
 public class AuthorizationConfigurationTest
 {
+  [TestCase(null)]
+  [TestCase("")]
+  [TestCase("  \t")]
+  public void ABlankConditionIsStoredAsNone(string? condition)
+    => Assert.That(AuthorizationConfiguration.Grants(new[]
+                                                     {
+                                                       new GrantOption
+                                                       {
+                                                         Id            = "g",
+                                                         Principal     = "role:a",
+                                                         PermissionSet = "session-view",
+                                                         Condition     = condition,
+                                                       },
+                                                     })
+                                             .Single()
+                                             .Condition,
+                   Is.Null);
+
   [Test]
   public void GrantIdentifiersAreUnique()
     => Assert.That(() => AuthorizationConfiguration.Grants(new[]
@@ -1245,7 +1263,7 @@ public class AddArmoniKAuthorizationTest
   }
 
   [TestCase("session.owner = request.caller")]
-  [TestCase("")]
+  [TestCase("session.createdUnder == request.caller")]
   public void ARefusedGrantPreventsStarting(string condition)
     => Assert.That(() => Add(Configuration(("Authorization:Authentication", "Xfcc"),
                                            ("Authorization:Grants:0:Id", "broken"),
