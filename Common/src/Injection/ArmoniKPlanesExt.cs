@@ -143,6 +143,7 @@ public static class ArmoniKPlanesExt
                .AddHostedService<PostProcessor>()
                .AddSingleton<RunningTaskQueue>()
                .AddSingleton<PostProcessingTaskQueue>()
+               .AddQueueMessageReleaser()
                .AddSingletonWithHealthCheck<Pollster.Pollster>(nameof(Pollster.Pollster))
                .AddUuidGeneratorDefault()
                .AddSingleton<ISubmitter, gRPC.Services.Submitter>()
