@@ -90,7 +90,9 @@ public sealed class QueueMessageReleaser : BackgroundService
                                                                })
                  : Channel.CreateUnbounded<IQueueMessageHandler>(new UnboundedChannelOptions
                                                                  {
-                                                                   SingleReader = true,
+                                                                   // The single reader implementation of the unbounded channel cannot count its items:
+                                                                   // its Reader.Count throws, which would prevent the MessageReleaseQueueSize gauge from being exported
+                                                                   SingleReader = false,
                                                                    SingleWriter = false,
                                                                  });
 

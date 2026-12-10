@@ -16,6 +16,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 using System;
+using System.Collections.Generic;
+using System.Diagnostics.Metrics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -95,6 +97,50 @@ public class QueueMessageReleaserTest
     return (dispose, await Task.WhenAny(dispose,
                                         Task.Delay(timeout))
                                .ConfigureAwait(false) == dispose);
+  }
+
+  [Test]
+  [Timeout(10000)]
+  public async Task QueueSizeGaugeShouldBeExported([Values(0,
+                                                           -1,
+                                                           8)]
+                                                   int capacity)
+  {
+    // The releaser is not started: the messages stay in the queue
+    using var releaser = CreateReleaser(capacity);
+
+    const int nbMessages = 3;
+    for (var i = 0; i < nbMessages; i++)
+    {
+      await new AsyncReleaseQueueMessageHandler(new CountingQueueMessageHandler(),
+                                                releaser).DisposeAsync()
+                                                         .ConfigureAwait(false);
+    }
+
+    var       measurements = new List<int>();
+    using var listener     = new MeterListener();
+    listener.InstrumentPublished = (instrument,
+                                    l) =>
+                                   {
+                                     if (instrument.Meter.Name == MeterHolder.Name && instrument.Name == "MessageReleaseQueueSize")
+                                     {
+                                       l.EnableMeasurementEvents(instrument);
+                                     }
+                                   };
+    listener.SetMeasurementEventCallback<int>((_,
+                                               value,
+                                               _,
+                                               _) => measurements.Add(value));
+    listener.Start();
+
+    // Reading the gauge must not throw, whatever the kind of queue
+    Assert.That(() => listener.RecordObservableInstruments(),
+                Throws.Nothing);
+    Assert.That(measurements,
+                Is.EqualTo(new[]
+                           {
+                             nbMessages,
+                           }));
   }
 
   [Test]
