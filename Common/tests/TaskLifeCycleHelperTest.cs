@@ -397,6 +397,50 @@ public class TaskLifeCycleHelperTest
   }
 
   [Test]
+  public async Task DependencySizesAreReadByChunks()
+  {
+    using var holder = new Holder();
+
+    var readyTasks = await holder.TaskTable.FindTasksAsync(data => data.SessionId == holder.Session,
+                                                           ReadyTask.Selector)
+                                 .ToListAsync()
+                                 .ConfigureAwait(false);
+    var ids = readyTasks.SelectMany(task => task.DataDependencies.Append(task.PayloadId))
+                        .ToHashSet();
+    Assert.That(ids,
+                Has.Count.GreaterThan(1),
+                "the identifiers must span several chunks of one");
+
+    var messages = await TaskLifeCycleHelper.ToMessagesAsync(holder.ResultTable,
+                                                             new DependencyAwareQueue(),
+                                                             readyTasks,
+                                                             NullLogger.Instance,
+                                                             CancellationToken.None,
+                                                             1)
+                                            .ConfigureAwait(false);
+
+    var sizes = await holder.ResultTable.GetResults(result => ids.Contains(result.ResultId),
+                                                    result => new
+                                                              {
+                                                                result.ResultId,
+                                                                result.Size,
+                                                              })
+                            .ToDictionaryAsync(r => r.ResultId,
+                                               r => r.Size)
+                            .ConfigureAwait(false);
+    foreach (var (message, task) in messages.Zip(readyTasks))
+    {
+      Assert.That(message.Dependencies,
+                  Is.EquivalentTo(task.DataDependencies.Append(task.PayloadId)
+                                      .Select(id => (id, sizes[id]))),
+                  $"dependencies of {message.TaskId}, with the sizes read across chunks");
+    }
+
+    Assert.That(sizes.Values,
+                Has.Some.GreaterThan(0));
+  }
+
+  [Test]
   public async Task TaskSubmissionShouldSucceed()
   {
     using var holder = new Holder();

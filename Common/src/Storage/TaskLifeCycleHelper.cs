@@ -44,6 +44,13 @@ namespace ArmoniK.Core.Common.Storage;
 public static class TaskLifeCycleHelper
 {
   /// <summary>
+  ///   Identifiers whose sizes one query reads at most: a single filter over all the dependencies of a large batch
+  ///   (a resumed session, an aggregation making many tasks ready) could exceed what the database accepts in one
+  ///   query, 16 MiB for a MongoDB document, and lose the data affinity of the whole batch.
+  /// </summary>
+  private const int DependencySizesChunk = 10000;
+
+  /// <summary>
   ///   Validate and merge task data from the session with the given options
   /// </summary>
   /// <param name="sessionData">Session Metadata</param>
@@ -626,14 +633,16 @@ public static class TaskLifeCycleHelper
   /// <param name="readyTasks">Tasks to enqueue, with their dependencies</param>
   /// <param name="logger">Logger used to produce logs</param>
   /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
+  /// <param name="sizesChunk">Identifiers whose sizes one query reads at most</param>
   /// <returns>
   ///   The messages, with their dependencies when the queue uses them and their sizes could be read
   /// </returns>
-  private static async Task<ICollection<MessageData>> ToMessagesAsync(IResultTable           resultTable,
-                                                                      IPushQueueStorage      pushQueueStorage,
-                                                                      ICollection<ReadyTask> readyTasks,
-                                                                      ILogger                logger,
-                                                                      CancellationToken      cancellationToken)
+  internal static async Task<ICollection<MessageData>> ToMessagesAsync(IResultTable           resultTable,
+                                                                       IPushQueueStorage      pushQueueStorage,
+                                                                       ICollection<ReadyTask> readyTasks,
+                                                                       ILogger                logger,
+                                                                       CancellationToken      cancellationToken,
+                                                                       int                    sizesChunk = DependencySizesChunk)
   {
     var messages = readyTasks.Select(task => task.ToMessage())
                              .AsICollection();
@@ -649,20 +658,24 @@ public static class TaskLifeCycleHelper
                                 .ToHashSet()
                                 .AsICollection();
 
-    Dictionary<string, long> sizeById;
+    var sizeById = new Dictionary<string, long>();
     try
     {
-      var sizes = await resultTable.GetResults(result => resultIds.Contains(result.ResultId),
-                                               result => new
-                                                         {
-                                                           result.ResultId,
-                                                           result.Size,
-                                                         },
-                                               cancellationToken)
-                                   .ToListAsync(cancellationToken)
-                                   .ConfigureAwait(false);
-      sizeById = sizes.ToDictionary(r => r.ResultId,
-                                    r => r.Size);
+      foreach (var chunk in resultIds.ToChunks(sizesChunk))
+      {
+        ICollection<string> ids = chunk;
+        await foreach (var result in resultTable.GetResults(result => ids.Contains(result.ResultId),
+                                                            result => new
+                                                                      {
+                                                                        result.ResultId,
+                                                                        result.Size,
+                                                                      },
+                                                            cancellationToken)
+                                                .ConfigureAwait(false))
+        {
+          sizeById[result.ResultId] = result.Size;
+        }
+      }
     }
     catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
     {
