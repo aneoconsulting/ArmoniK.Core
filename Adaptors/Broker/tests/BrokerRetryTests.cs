@@ -84,39 +84,84 @@ public class BrokerRetryTests
     return arrivals;
   }
 
-  private IPushQueueStorage BuildPush(ServiceCollection services)
+  /// <summary>
+  ///   Answers every request with <paramref name="status" />, until the listener closes.
+  /// </summary>
+  private async Task ServeForever(HttpStatusCode status)
   {
-    var configuration = new ConfigurationManager();
-    configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                                        {
-                                          ["Broker:Endpoint"]         = $"http://127.0.0.1:{port_}",
-                                          ["Broker:Http2"]            = "false",
-                                          ["Broker:MaxRetryDuration"] = "00:00:20",
-                                        });
-    services.AddLogging();
-    new QueueBuilder().Build(services,
-                             configuration,
-                             NullLogger.Instance);
-    return services.BuildServiceProvider()
-                   .GetRequiredService<IPushQueueStorage>();
+    try
+    {
+      while (true)
+      {
+        var context = await listener_!.GetContextAsync();
+        context.Response.StatusCode = (int)status;
+        context.Response.Close();
+      }
+    }
+    catch (Exception) when (!listener_!.IsListening)
+    {
+    }
   }
 
-  private IPullQueueStorage BuildPull()
+  /// <summary>
+  ///   Accepts requests and never answers them, until the listener closes.
+  /// </summary>
+  private async Task Hang()
   {
+    try
+    {
+      while (true)
+      {
+        await listener_!.GetContextAsync();
+      }
+    }
+    catch (Exception) when (!listener_!.IsListening)
+    {
+    }
+  }
+
+  private ServiceProvider Build(IDictionary<string, string?>? overrides = null)
+  {
+    var settings = new Dictionary<string, string?>
+                   {
+                     ["Broker:Endpoint"]         = $"http://127.0.0.1:{port_}",
+                     ["Broker:Http2"]            = "false",
+                     ["Broker:MaxRetryDuration"] = "00:00:20",
+                   };
+    foreach (var (key, value) in overrides ?? new Dictionary<string, string?>())
+    {
+      settings[key] = value;
+    }
+
     var configuration = new ConfigurationManager();
-    configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                                        {
-                                          ["Broker:Endpoint"] = $"http://127.0.0.1:{port_}",
-                                          ["Broker:Http2"]    = "false",
-                                        });
+    configuration.AddInMemoryCollection(settings);
     var services = new ServiceCollection();
     services.AddLogging();
     new QueueBuilder().Build(services,
                              configuration,
                              NullLogger.Instance);
-    return services.BuildServiceProvider()
-                   .GetRequiredService<IPullQueueStorage>();
+    return services.BuildServiceProvider();
   }
+
+  private IPushQueueStorage BuildPush(IDictionary<string, string?>? overrides = null)
+    => Build(overrides)
+      .GetRequiredService<IPushQueueStorage>();
+
+  private IPullQueueStorage BuildPull(IDictionary<string, string?>? overrides = null)
+    => Build(overrides)
+      .GetRequiredService<IPullQueueStorage>();
+
+  private static Task Push(IPushQueueStorage push)
+    => push.PushMessagesAsync([
+                                new MessageData("t1",
+                                                "s1",
+                                                new TaskOptions
+                                                {
+                                                  Priority    = 1,
+                                                  PartitionId = "part",
+                                                }),
+                              ],
+                              "part");
 
   private static async Task<int> Pull(IPullQueueStorage pull)
   {
@@ -159,22 +204,83 @@ public class BrokerRetryTests
   [Test]
   public async Task RetryAfterIsRespected()
   {
-    var push   = BuildPush(new ServiceCollection());
+    var push   = BuildPush();
     var server = Serve([(HttpStatusCode.ServiceUnavailable, "1"), (HttpStatusCode.NoContent, null)]);
-    await push.PushMessagesAsync([
-                                   new MessageData("t1",
-                                                   "s1",
-                                                   new TaskOptions
-                                                   {
-                                                     Priority    = 1,
-                                                     PartitionId = "part",
-                                                   }),
-                                 ],
-                                 "part")
-              .WaitAsync(TimeSpan.FromSeconds(10));
+    await Push(push)
+      .WaitAsync(TimeSpan.FromSeconds(10));
     var arrivals = await server;
     Assert.That(arrivals[1] - arrivals[0],
                 Is.GreaterThanOrEqualTo(TimeSpan.FromMilliseconds(900)),
                 "the server asked to wait one second before retrying");
+  }
+
+  [Test]
+  public async Task EnqueueRetriesATooManyRequests()
+  {
+    var push   = BuildPush();
+    var server = Serve([(HttpStatusCode.TooManyRequests, "0"), (HttpStatusCode.NoContent, null)]);
+    await Push(push)
+      .WaitAsync(TimeSpan.FromSeconds(10));
+    Assert.That(await server,
+                Has.Count.EqualTo(2));
+  }
+
+  [Test]
+  public void EnqueueStopsRetryingAtMaxRetryDuration()
+  {
+    var push = BuildPush(new Dictionary<string, string?>
+                         {
+                           ["Broker:MaxRetryDuration"] = "00:00:02",
+                         });
+    _ = ServeForever(HttpStatusCode.ServiceUnavailable);
+    var watch = Stopwatch.StartNew();
+    Assert.CatchAsync(() => Push(push)
+                        .WaitAsync(TimeSpan.FromSeconds(15)));
+    Assert.That(watch.Elapsed,
+                Is.GreaterThanOrEqualTo(TimeSpan.FromSeconds(1.9))
+                  .And.LessThan(TimeSpan.FromSeconds(10)));
+  }
+
+  [Test]
+  public async Task PullTreatsATimeoutAsTransient()
+  {
+    var pull = BuildPull(new Dictionary<string, string?>
+                         {
+                           ["Broker:PullWait"]       = "00:00:01",
+                           ["Broker:RequestTimeout"] = "00:00:01",
+                         });
+    _ = Hang();
+    Assert.That(await Pull(pull)
+                  .WaitAsync(TimeSpan.FromSeconds(15)),
+                Is.Zero);
+  }
+
+  [Test]
+  public async Task PullTreatsAnUnresolvableHostAsTransient()
+  {
+    // .invalid never resolves (RFC 6761); in Kubernetes, a service name may not resolve yet.
+    var pull = BuildPull(new Dictionary<string, string?>
+                         {
+                           ["Broker:Endpoint"] = "http://broker.invalid:8080",
+                         });
+    Assert.That(await Pull(pull)
+                  .WaitAsync(TimeSpan.FromSeconds(15)),
+                Is.Zero);
+  }
+
+  [Test]
+  public void SettlementIsBoundedByItsBound()
+  {
+    var client = Build()
+      .GetRequiredService<BrokerClient>();
+    _ = Hang();
+    var watch = Stopwatch.StartNew();
+    Assert.CatchAsync<OperationCanceledException>(() => client.AckAsync("token",
+                                                                        null,
+                                                                        TimeSpan.FromSeconds(1))
+                                                              .WaitAsync(TimeSpan.FromSeconds(15)));
+    Assert.That(watch.Elapsed,
+                Is.LessThan(TimeSpan.FromSeconds(5)),
+                "an ack does not outlive the lease of its message");
   }
 }

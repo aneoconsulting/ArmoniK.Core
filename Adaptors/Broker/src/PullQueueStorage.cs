@@ -54,12 +54,35 @@ internal class PullQueueStorage : IPullQueueStorage
                                                     nbMessages,
                                                     cancellationToken)
                                          .ConfigureAwait(false);
+    // Every lease is renewed from now on: the Pollster may take the next message of the batch only once the
+    // previous task is done, long after the lease of a message that nothing would renew in the meantime.
+    var handlers = new List<QueueMessageHandler>(messages.Count);
     foreach (var m in messages)
     {
-      yield return new QueueMessageHandler(client_,
+      handlers.Add(new QueueMessageHandler(client_,
                                            m,
                                            lease,
-                                           logger_);
+                                           logger_));
+    }
+
+    var given = 0;
+    try
+    {
+      while (given < handlers.Count)
+      {
+        given++;
+        yield return handlers[given - 1];
+      }
+    }
+    finally
+    {
+      // The caller stopped early: the messages it never got go back to the queue.
+      for (var i = given; i < handlers.Count; i++)
+      {
+        await handlers[i]
+              .DisposeAsync()
+              .ConfigureAwait(false);
+      }
     }
   }
 

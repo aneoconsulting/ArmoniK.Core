@@ -87,11 +87,12 @@ internal sealed class RetryHandler : DelegatingHandler
                                                                        .Build();
 
   /// <summary>
-  ///   A failure that retrying cannot fix: the TLS handshake failed (wrong CA, certificate or host name)
-  ///   or the host name of the endpoint does not resolve.
+  ///   A failure that retrying cannot fix: the TLS handshake failed (wrong CA, certificate or host name).
+  ///   A host name that does not resolve is retried: in Kubernetes, the name of a service may not resolve
+  ///   yet, or briefly not resolve while DNS restarts.
   /// </summary>
   public static bool IsFinal(HttpRequestException e)
-    => e.HttpRequestError is HttpRequestError.SecureConnectionError or HttpRequestError.NameResolutionError;
+    => e.HttpRequestError is HttpRequestError.SecureConnectionError;
 
   protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
                                                                CancellationToken  cancellationToken)
