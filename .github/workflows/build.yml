@@ -918,7 +918,7 @@ jobs:
         timeout-minutes: 3
         run: |
           TOKEN="$(just tag=${VERSION} kc_user=nobody kc_password=nobody kcToken)"
-          tools/expect-refusal.sh NotFound \
+          tools/expect-refusal.sh PermissionDenied \
             just tag=${VERSION} kc_token="$TOKEN" forged_user=alice forged_groups=modelling-team runHtcmockProxyRaw
 
       - name: Refuse a token for another audience
@@ -938,12 +938,12 @@ jobs:
           tools/expect-refusal.sh Unauthenticated just tag=${VERSION} \
             kc_token="${TOKEN%.*}.${SIG:0:10}${REPLACEMENT}${SIG:11}" runHtcmockTokenRaw
 
-      # Authenticated but holding no grant: the cluster looks empty
+      # Authenticated but holding no grant: creating a session is forbidden
       - name: Refuse a caller holding no grant
         timeout-minutes: 3
         run: |
           TOKEN="$(just tag=${VERSION} kc_user=nobody kc_password=nobody kcToken)"
-          tools/expect-refusal.sh NotFound just tag=${VERSION} kc_token="$TOKEN" runHtcmockTokenRaw
+          tools/expect-refusal.sh PermissionDenied just tag=${VERSION} kc_token="$TOKEN" runHtcmockTokenRaw
 
       - name: Show audit records
         if: ${{ always() }}
