@@ -187,37 +187,26 @@ public sealed class DecisionEngine
   /// <param name="caller">The caller</param>
   /// <param name="required">The permission the operation requires</param>
   /// <param name="session">The session the request resolves to</param>
-  /// <param name="precondition">The precondition the operation carries</param>
   /// <returns>The decision</returns>
   /// <remarks>
-  ///   The session must be visible, then the precondition must hold, then a surviving grant must confer the permission.
+  ///   The session must be visible, then a surviving grant must confer the permission.
   /// </remarks>
   public Decision DecideOnSession(Caller       caller,
                                   Permission   required,
-                                  SessionFacts session,
-                                  Precondition precondition = Precondition.None)
+                                  SessionFacts session)
   {
-    var held = Held(caller);
     var request = new RequestFacts(caller.Identity.Value,
                                    null);
-    var surviving = held.Where(grant => Holds(grant,
-                                              session,
-                                              request))
-                        .ToList();
+    var surviving = Held(caller)
+                    .Where(grant => Holds(grant,
+                                          session,
+                                          request))
+                    .ToList();
 
     if (!surviving.Any(grant => grant.PermissionSet.Permissions.Any(permission => permission.MakesSessionVisible)))
     {
       return Decision.Deny(DecisionOutcome.NotFound,
                            DenialReason.NotVisible);
-    }
-
-    if (precondition == Precondition.OwnerOrUnconditional && !string.Equals(session.Owner,
-                                                                            caller.Identity.Value,
-                                                                            StringComparison.Ordinal) &&
-        !held.Any(grant => grant.Condition is null && grant.PermissionSet.Permissions.Contains(required)))
-    {
-      return Decision.Deny(DecisionOutcome.Forbidden,
-                           DenialReason.PreconditionFailed);
     }
 
     var allowing = surviving.Where(grant => grant.PermissionSet.Permissions.Contains(required))
@@ -282,49 +271,25 @@ public sealed class DecisionEngine
   }
 
   /// <summary>
-  ///   Decide an operation on one partition
+  ///   Decide the reading of one partition
   /// </summary>
   /// <param name="caller">The caller</param>
-  /// <param name="required">The permission the operation requires</param>
   /// <param name="partition">The partition</param>
-  /// <returns>The decision</returns>
-  /// <remarks>
-  ///   A partition is visible when a surviving grant confers <c>session:create</c> or <c>partition:read</c> on it.
-  /// </remarks>
-  public Decision DecideOnPartition(Caller     caller,
-                                    Permission required,
-                                    string     partition)
+  /// <returns>The decision: the partition is presented as absent to a caller that may not read it</returns>
+  public Decision DecidePartitionRead(Caller caller,
+                                      string partition)
   {
-    var held = Held(caller);
-    var inPlay = new RequestFacts(caller.Identity.Value,
-                                  partition);
-    var surviving = held.Where(grant => Holds(grant,
-                                              null,
-                                              inPlay))
-                        .ToList();
-
-    if (!surviving.Any(grant => grant.PermissionSet.Permissions.Contains(Permission.SessionCreate) ||
-                                grant.PermissionSet.Permissions.Contains(Permission.PartitionRead)))
-    {
-      return Decision.Deny(DecisionOutcome.NotFound,
-                           DenialReason.NotVisible);
-    }
-
-    // A permission that puts no partition in play is only reached by grants that do not read the partition
-    var request = required.PutsPartitionInPlay
-                    ? inPlay
-                    : inPlay with
-                      {
-                        Partition = null,
-                      };
-    var allowing = held.Where(grant => grant.PermissionSet.Permissions.Contains(required) && Holds(grant,
-                                                                                                   null,
-                                                                                                   request))
-                       .ToList();
+    var request = new RequestFacts(caller.Identity.Value,
+                                   partition);
+    var allowing = Held(caller)
+                   .Where(grant => grant.PermissionSet.Permissions.Contains(Permission.PartitionRead) && Holds(grant,
+                                                                                                               null,
+                                                                                                               request))
+                   .ToList();
 
     return allowing.Count == 0
-             ? Decision.Deny(DecisionOutcome.Forbidden,
-                             DenialReason.MissingPermission)
+             ? Decision.Deny(DecisionOutcome.NotFound,
+                             DenialReason.NotVisible)
              : Decision.Allow(allowing);
   }
 
@@ -357,29 +322,19 @@ public sealed class DecisionEngine
   }
 
   /// <summary>
-  ///   The partitions on which the caller holds a permission putting a partition in play
+  ///   The partitions the caller may read
   /// </summary>
   /// <param name="caller">The caller</param>
-  /// <param name="permission">The permission, usually <c>partition:read</c></param>
   /// <returns>The partitions</returns>
-  public PartitionFilter Partitions(Caller     caller,
-                                    Permission permission)
+  public PartitionFilter ReadablePartitions(Caller caller)
   {
     var grants = Held(caller)
-                 .Where(grant => grant.PermissionSet.Permissions.Contains(permission))
+                 .Where(grant => grant.PermissionSet.Permissions.Contains(Permission.PartitionRead))
                  .ToList();
 
     if (grants.Any(grant => grant.Condition is null))
     {
       return new PartitionFilter(true,
-                                 new HashSet<string>());
-    }
-
-    // A permission that puts no partition in play is only reached by grants that do not read the partition, as when
-    // deciding on a partition
-    if (!permission.PutsPartitionInPlay)
-    {
-      return new PartitionFilter(false,
                                  new HashSet<string>());
     }
 

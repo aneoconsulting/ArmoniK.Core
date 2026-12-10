@@ -155,7 +155,6 @@ public sealed record RequestTargets(string?                     SessionId,
 ///   What the request names, for <see cref="RuleKind.Session" /> and <see cref="RuleKind.Partition" />
 /// </param>
 /// <param name="Listing">What the listing returns, for <see cref="RuleKind.Listing" /></param>
-/// <param name="Precondition">Precondition the method carries</param>
 /// <param name="Creation">
 ///   Partitions declared and partition of the default task options, for
 ///   <see cref="RuleKind.SessionCreation" />
@@ -172,7 +171,6 @@ public sealed record MethodRule(RuleKind                                        
                                 IReadOnlyList<Permission>                                                  Permissions,
                                 Func<object, RequestTargets>?                                              Extract       = null,
                                 ListingTarget                                                              Listing       = ListingTarget.Sessions,
-                                Precondition                                                               Precondition  = Precondition.None,
                                 Func<object, (IReadOnlyCollection<string> Declared, string? TaskOptions)>? Creation      = null,
                                 Func<object, RequestTargets?>?                                             ListedTargets = null,
                                 bool                                                                       KeepsResults  = false,

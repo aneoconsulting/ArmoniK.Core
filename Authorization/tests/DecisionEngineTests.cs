@@ -115,12 +115,10 @@ public class DecisionEngineTests
 
   private static Decision Decide(Caller        caller,
                                  Permission    required,
-                                 StoredSession session,
-                                 Precondition  precondition = Precondition.None)
+                                 StoredSession session)
     => Engine.DecideOnSession(caller,
                               required,
-                              session.Facts,
-                              precondition);
+                              session.Facts);
 
   [Test]
   public void AliceCreatesASessionCoveredByTwoGrantsForTwoRoles()
@@ -330,59 +328,12 @@ public class DecisionEngineTests
   }
 
   [Test]
-  public void ADelegateRunsTheWorkButCannotPassItOn()
-  {
-    Assert.That(Decide(Dave,
-                       Permission.TaskSubmit,
-                       AliceSession)
-                  .IsAllowed,
-                Is.True);
-
-    foreach (var permission in new[]
-                               {
-                                 Permission.SessionShare,
-                                 Permission.SessionDelegate,
-                                 Permission.SessionTransfer,
-                               })
-    {
-      var decision = Decide(Dave,
-                            permission,
-                            AliceSession,
-                            Precondition.OwnerOrUnconditional);
-      Assert.That(decision.Outcome,
-                  Is.EqualTo(DecisionOutcome.Forbidden),
-                  permission.Name);
-      Assert.That(decision.Reason,
-                  Is.EqualTo(DenialReason.PreconditionFailed),
-                  permission.Name);
-    }
-  }
-
-  [Test]
-  public void TheOwnerAndAClusterWideHolderPassThePrecondition()
-  {
-    Assert.That(Decide(Alice,
-                       Permission.SessionShare,
-                       AliceSession,
-                       Precondition.OwnerOrUnconditional)
-                  .IsAllowed,
-                Is.True);
-    Assert.That(Decide(Admin,
-                       Permission.SessionTransfer,
-                       OtherSession,
-                       Precondition.OwnerOrUnconditional)
-                  .IsAllowed,
-                Is.True);
-  }
-
-  [Test]
-  public void ThePreconditionIsCheckedAfterVisibility()
-    => Assert.That(Decide(Bob,
-                          Permission.SessionShare,
-                          AliceSession,
-                          Precondition.OwnerOrUnconditional)
-                     .Outcome,
-                   Is.EqualTo(DecisionOutcome.NotFound));
+  public void ADelegateRunsTheWork()
+    => Assert.That(Decide(Dave,
+                          Permission.TaskSubmit,
+                          AliceSession)
+                     .IsAllowed,
+                   Is.True);
 
   [Test]
   public void ACallerWithoutGrantFindsNothing()
@@ -481,22 +432,18 @@ public class DecisionEngineTests
                               Principal.Parse("role:ops"),
                             });
 
-    // partition:read puts the partition in play, partition:modify does not
-    foreach (var permission in new[]
-                               {
-                                 Permission.PartitionRead,
-                                 Permission.PartitionModify,
-                               })
+    foreach (var partition in new[]
+                              {
+                                "research",
+                                "prod",
+                              })
     {
-      var allowed = engine.DecideOnPartition(caller,
-                                             permission,
-                                             "research")
-                          .IsAllowed;
-      Assert.That(engine.Partitions(caller,
-                                    permission)
-                        .Partitions.Contains("research"),
-                  Is.EqualTo(allowed),
-                  permission.Name);
+      Assert.That(engine.ReadablePartitions(caller)
+                        .Partitions.Contains(partition),
+                  Is.EqualTo(engine.DecidePartitionRead(caller,
+                                                        partition)
+                                   .IsAllowed),
+                  partition);
     }
   }
 
@@ -507,8 +454,7 @@ public class DecisionEngineTests
     {
       Assert.That(Decide(Admin,
                          permission,
-                         OtherSession,
-                         Precondition.OwnerOrUnconditional)
+                         OtherSession)
                     .IsAllowed,
                   Is.True,
                   permission.Name);
@@ -516,7 +462,7 @@ public class DecisionEngineTests
   }
 
   [Test]
-  public void PartitionsAreVisibleThroughSessionCreationOrPartitionReading()
+  public void CreatingSessionsOnAPartitionDoesNotRevealIt()
   {
     var withoutRead = DecisionEngine.Build(new[]
                                            {
@@ -543,19 +489,12 @@ public class DecisionEngineTests
                               Principal.Parse("role:team"),
                             });
 
-    Assert.That(withoutRead.DecideOnPartition(caller,
-                                              Permission.PartitionRead,
-                                              "research")
-                           .Outcome,
-                Is.EqualTo(DecisionOutcome.Forbidden));
-    Assert.That(withoutRead.DecideOnPartition(caller,
-                                              Permission.PartitionRead,
-                                              "prod")
+    Assert.That(withoutRead.DecidePartitionRead(caller,
+                                                "research")
                            .Outcome,
                 Is.EqualTo(DecisionOutcome.NotFound));
-    Assert.That(Engine.DecideOnPartition(Alice,
-                                         Permission.PartitionRead,
-                                         "research")
+    Assert.That(Engine.DecidePartitionRead(Alice,
+                                           "research")
                       .IsAllowed,
                 Is.True);
   }
@@ -563,8 +502,7 @@ public class DecisionEngineTests
   [Test]
   public void PartitionsListedAreTheOnesCovered()
   {
-    Assert.That(Engine.Partitions(Alice,
-                                  Permission.PartitionRead),
+    Assert.That(Engine.ReadablePartitions(Alice),
                 Is.EqualTo(new PartitionFilter(false,
                                                new HashSet<string>
                                                {
@@ -573,12 +511,10 @@ public class DecisionEngineTests
                                                }))
                   .Using<PartitionFilter>((a,
                                            b) => a.Unrestricted == b.Unrestricted && a.Partitions.SetEquals(b.Partitions)));
-    Assert.That(Engine.Partitions(Reviewer,
-                                  Permission.PartitionRead)
+    Assert.That(Engine.ReadablePartitions(Reviewer)
                       .Unrestricted,
                 Is.True);
-    Assert.That(Engine.Partitions(Lead,
-                                  Permission.PartitionRead)
+    Assert.That(Engine.ReadablePartitions(Lead)
                       .Partitions,
                 Is.Empty);
   }

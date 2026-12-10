@@ -218,9 +218,8 @@ public class AuthorizationEnforcer
                   caller,
                   rule,
                   [partition],
-                  engine.DecideOnPartition(caller.Caller,
-                                           rule.Permissions.Single(),
-                                           partition),
+                  engine.DecidePartitionRead(caller.Caller,
+                                             partition),
                   () => new PartitionNotFoundException($"Partition {partition} was not found"));
           return;
         }
@@ -420,9 +419,8 @@ public class AuthorizationEnforcer
     LambdaExpression filter;
     if (rule.Listing == ListingTarget.Partitions)
     {
-      var partitions = engine.Partitions(caller.Caller,
-                                         permission);
-      var ids = partitions.Partitions.ToList();
+      var partitions = engine.ReadablePartitions(caller.Caller);
+      var ids        = partitions.Partitions.ToList();
       filter = partitions.Unrestricted
                  ? _ => true
                  : (Expression<Func<PartitionData, bool>>)(partition => ids.Contains(partition.PartitionId));
@@ -679,8 +677,7 @@ public class AuthorizationEnforcer
     var decisions = sessions.Select(SessionDataFields.Facts)
                             .SelectMany(facts => rule.Permissions.Select(permission => engine.DecideOnSession(caller.Caller,
                                                                                                               permission,
-                                                                                                              facts,
-                                                                                                              rule.Precondition)))
+                                                                                                              facts)))
                             .ToList();
 
     var refusal = decisions.FirstOrDefault(decision => decision.Outcome == DecisionOutcome.NotFound) ??

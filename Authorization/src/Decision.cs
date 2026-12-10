@@ -48,23 +48,8 @@ public enum DenialReason
   /// <summary>No action at all on the resource would be permitted</summary>
   NotVisible,
 
-  /// <summary>The caller is neither the owner of the session nor holds the permission without condition</summary>
-  PreconditionFailed,
-
   /// <summary>A partition the request puts in play is not covered</summary>
   PartitionNotCovered,
-}
-
-/// <summary>
-///   Precondition an operation carries on top of the grants
-/// </summary>
-public enum Precondition
-{
-  /// <summary>No precondition</summary>
-  None,
-
-  /// <summary>The caller must be the owner of the session, or hold the permission without condition</summary>
-  OwnerOrUnconditional,
 }
 
 /// <summary>

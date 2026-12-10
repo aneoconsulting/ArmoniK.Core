@@ -157,6 +157,13 @@ public class MethodAuthorizationTest
                    Is.Empty);
 
   [Test]
+  public void PartitionRulesRequirePartitionRead()
+    => Assert.That(MethodAuthorization.Rules.Values.Where(rule => rule.Kind is RuleKind.Partition ||
+                                                                  (rule.Kind is RuleKind.Listing && rule.Listing == ListingTarget.Partitions))
+                                      .Where(rule => !rule.Permissions.SequenceEqual([Permission.PartitionRead])),
+                   Is.Empty);
+
+  [Test]
   public void RulesRequiringAPermissionRequireOneOfTheCatalogue()
     => Assert.That(MethodAuthorization.Rules.Values.Where(rule => rule.Kind is RuleKind.Session or RuleKind.Partition or RuleKind.Listing or RuleKind.SessionCreation)
                                       .Where(rule => rule.Permissions.Count == 0 || rule.Permissions.Any(permission => !Permission.All.Contains(permission))),
