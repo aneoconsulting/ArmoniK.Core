@@ -17,6 +17,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -53,7 +54,7 @@ internal sealed class BrokerClient : IAsyncDisposable
   private readonly CancellationTokenSource disposed_ = new();
   private readonly IHttpClientFactory      httpClientFactory_;
   private readonly ILogger                 logger_;
-  private readonly NodeBody?               node_;
+  private readonly Lazy<NodeBody?>         node_;
   private readonly Broker                  options_;
   private readonly Version                 version_;
   private          long                    epoch_ = -1;
@@ -69,11 +70,11 @@ internal sealed class BrokerClient : IAsyncDisposable
                  ? HttpVersion.Version20
                  : HttpVersion.Version11;
 
-    // The node identifier is resolved by the QueueBuilder when affinity is on.
-    node_ = options.Affinity
-              ? new NodeBody(options.NodeId,
-                             options.CacheCapacityBytes)
-              : null;
+    // Resolved on the pull side only (ResolveNode), so that a process that only submits needs no identity.
+    node_ = new Lazy<NodeBody?>(() => options.Affinity
+                                        ? new NodeBody(NodeIdentity.Resolve(options),
+                                                       options.CacheCapacityBytes)
+                                        : null);
   }
 
   /// <summary>
@@ -86,8 +87,7 @@ internal sealed class BrokerClient : IAsyncDisposable
   ///   Largest enqueue batch; a batch the server finds too large is split (protocol §6.1).
   /// </summary>
   public int MaxBatchItems
-    => Math.Max(1,
-                options_.MaxBatchItems);
+    => options_.MaxBatchItems;
 
   public ValueTask DisposeAsync()
   {
@@ -95,6 +95,14 @@ internal sealed class BrokerClient : IAsyncDisposable
     disposed_.Dispose();
     return ValueTask.CompletedTask;
   }
+
+  /// <summary>
+  ///   Resolves the node declared at each pull with <see cref="Broker.Affinity" />.
+  /// </summary>
+  /// <returns>Its identifier, <c>null</c> without affinity</returns>
+  /// <exception cref="InvalidOperationException">The source of the identifier gives none</exception>
+  public string? ResolveNode()
+    => node_.Value?.Id;
 
   /// <summary>
   ///   Posts a request and reads its answer, <c>null</c> when it has none. An error status throws an
@@ -191,8 +199,9 @@ internal sealed class BrokerClient : IAsyncDisposable
   }
 
   /// <summary>
-  ///   Long polls messages, with the duration of their lease. Never throws for a broker failure: it logs,
-  ///   waits and returns nothing, so that a restart of the broker does not stop the Pollster.
+  ///   Long polls messages, with the duration of their lease. A transient failure (overload, restart,
+  ///   network, timeout) is logged and returns nothing after a pause, so that a restart of the broker does
+  ///   not stop the Pollster; any other failure (configuration, protocol) is thrown.
   /// </summary>
   public async Task<(TimeSpan Lease, IReadOnlyList<PulledMessage> Messages)> PullAsync(string            partition,
                                                                                        int               max,
@@ -204,7 +213,7 @@ internal sealed class BrokerClient : IAsyncDisposable
                                                new PullBody(Math.Max(1,
                                                                      max),
                                                             (long)options_.PullWait.TotalMilliseconds,
-                                                            node_),
+                                                            node_.Value),
                                                options_.PullWait + options_.RequestTimeout,
                                                cancellationToken)
                    .ConfigureAwait(false);
@@ -216,7 +225,7 @@ internal sealed class BrokerClient : IAsyncDisposable
     {
       throw;
     }
-    catch (Exception e)
+    catch (Exception e) when (IsTransient(e))
     {
       logger_.LogWarning(e,
                          "Broker pull failed on partition {PartitionId}, retrying later",
@@ -228,6 +237,24 @@ internal sealed class BrokerClient : IAsyncDisposable
       return (TimeSpan.Zero, []);
     }
   }
+
+  private static bool IsTransient(Exception e)
+    => e switch
+       {
+         HttpRequestException
+         {
+           StatusCode: HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable,
+         } => true,
+         HttpRequestException
+         {
+           StatusCode: null,
+         } h => !RetryHandler.IsFinal(h),
+         // The timeout of the pull: a cancellation by the caller is rethrown before.
+         OperationCanceledException => true,
+         // The connection dropped while the answer was read.
+         IOException => true,
+         _           => false,
+       };
 
   /// <summary>
   ///   Renews the lease of a message, sent once with the given timeout.
@@ -256,16 +283,18 @@ internal sealed class BrokerClient : IAsyncDisposable
   /// <returns>
   ///   False when the broker ignored it, the message designating no current distribution any more
   /// </returns>
-  public async Task<bool> AckAsync(string       token,
-                                   OutputsBody? outputs)
-    => Applied(await PostAsync<SettleResponse>("v1/ack",
-                                               new AckBody([
-                                                 new AckItem(token,
-                                                             outputs),
-                                               ]),
-                                               null,
-                                               disposed_.Token)
-                 .ConfigureAwait(false));
+  /// <param name="token">Token of the message</param>
+  /// <param name="outputs">Outputs of the task, for affinity</param>
+  /// <param name="bound">How long the acknowledgement is retried; past the lease, the broker ignores it anyway</param>
+  public Task<bool> AckAsync(string       token,
+                             OutputsBody? outputs,
+                             TimeSpan     bound)
+    => SettleAsync("v1/ack",
+                   new AckBody([
+                     new AckItem(token,
+                                 outputs),
+                   ]),
+                   bound);
 
   /// <summary>
   ///   Puts a message back in the queue at once.
@@ -273,15 +302,29 @@ internal sealed class BrokerClient : IAsyncDisposable
   /// <returns>
   ///   False when the broker ignored it, the message designating no current distribution any more
   /// </returns>
-  public async Task<bool> NackAsync(string token)
-    => Applied(await PostAsync<SettleResponse>("v1/nack",
-                                               new NackBody([
-                                                 new NackItem(token,
-                                                              "requeue"),
-                                               ]),
-                                               null,
-                                               disposed_.Token)
-                 .ConfigureAwait(false));
+  /// <param name="token">Token of the message</param>
+  /// <param name="bound">How long the settlement is retried; past the lease, the broker ignores it anyway</param>
+  public Task<bool> NackAsync(string   token,
+                              TimeSpan bound)
+    => SettleAsync("v1/nack",
+                   new NackBody([
+                     new NackItem(token,
+                                  "requeue"),
+                   ]),
+                   bound);
+
+  private async Task<bool> SettleAsync(string   path,
+                                       object   body,
+                                       TimeSpan bound)
+  {
+    using var cts = CancellationTokenSource.CreateLinkedTokenSource(disposed_.Token);
+    cts.CancelAfter(bound);
+    return Applied(await PostAsync<SettleResponse>(path,
+                                                   body,
+                                                   null,
+                                                   cts.Token)
+                     .ConfigureAwait(false));
+  }
 
   private static bool Applied(SettleResponse? response)
     => response is not

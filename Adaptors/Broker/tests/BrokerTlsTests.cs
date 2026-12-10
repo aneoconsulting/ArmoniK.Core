@@ -166,8 +166,8 @@ public class BrokerTlsTests
                                           ["Broker:CaFile"] = Path.Combine(dir_!,
                                                                            "ca.pem"),
                                           ["Broker:AllowHostMismatch"] = allowHostMismatch.ToString(),
-                                          // A rejected certificate is a network failure, retried until this duration.
-                                          ["Broker:MaxRetryDuration"] = "00:00:01",
+                                          // A rejected certificate is final: it must fail well before this duration.
+                                          ["Broker:MaxRetryDuration"] = "00:01:00",
                                         });
     var services = new ServiceCollection();
     services.AddLogging();
@@ -203,9 +203,16 @@ public class BrokerTlsTests
 
   [Test]
   public async Task CertificateForAnotherHostIsRejected()
-    => Assert.That(await Healthy(await StartServer("not-the-broker.example")),
-                   Is.False,
-                   "a certificate of the same CA issued for another host must not be taken for the broker");
+  {
+    var port  = await StartServer("not-the-broker.example");
+    var watch = Stopwatch.StartNew();
+    Assert.That(await Healthy(port),
+                Is.False,
+                "a certificate of the same CA issued for another host must not be taken for the broker");
+    Assert.That(watch.Elapsed,
+                Is.LessThan(TimeSpan.FromSeconds(10)),
+                "a rejected certificate is not retried");
+  }
 
   [Test]
   public async Task HostMismatchCanBeAllowedExplicitly()

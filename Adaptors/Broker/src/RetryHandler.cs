@@ -51,7 +51,7 @@ internal sealed class RetryHandler : DelegatingHandler
                                                                                    ShouldHandle = new PredicateBuilder<HttpResponseMessage>()
                                                                                                   .HandleResult(r => r.StatusCode is HttpStatusCode.TooManyRequests or
                                                                                                                                      HttpStatusCode.ServiceUnavailable)
-                                                                                                  .Handle<HttpRequestException>()
+                                                                                                  .Handle<HttpRequestException>(e => !IsFinal(e))
                                                                                                   .Handle<TimeoutRejectedException>(),
                                                                                    MaxRetryAttempts = int.MaxValue,
                                                                                    BackoffType      = DelayBackoffType.Exponential,
@@ -85,6 +85,13 @@ internal sealed class RetryHandler : DelegatingHandler
                                                                                  })
                                                                        .AddTimeout(options.RequestTimeout)
                                                                        .Build();
+
+  /// <summary>
+  ///   A failure that retrying cannot fix: the TLS handshake failed (wrong CA, certificate or host name)
+  ///   or the host name of the endpoint does not resolve.
+  /// </summary>
+  public static bool IsFinal(HttpRequestException e)
+    => e.HttpRequestError is HttpRequestError.SecureConnectionError or HttpRequestError.NameResolutionError;
 
   protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
                                                                CancellationToken  cancellationToken)

@@ -17,6 +17,7 @@
 
 using System.Net;
 
+using ArmoniK.Core.Base;
 using ArmoniK.Core.Utils;
 
 using Microsoft.Extensions.Configuration;
@@ -74,16 +75,56 @@ public class BrokerOptionsTests
     }
   }
 
-  [TestCase(Broker.IdSource.HostName)]
-  [TestCase(Broker.IdSource.Ip)]
-  public void NodeIdIsFoundFromItsSource(Broker.IdSource source)
+  [TestCase("PullWait",
+            "00:00:00")]
+  [TestCase("RequestTimeout",
+            "00:00:00")]
+  [TestCase("RequestTimeout",
+            "2.00:00:00")]
+  [TestCase("MaxRetryDuration",
+            "00:00:00.001")]
+  [TestCase("MaxBatchItems",
+            "0")]
+  [TestCase("CaFile",
+            "/nonexistent/ca.pem")]
+  [TestCase("ClientCertificateFile",
+            "/nonexistent/cert.pem")]
+  public void InvalidOptionsFailAtStartup(string option,
+                                          string value)
+    => Assert.That(() => Build(new Dictionary<string, string?>
+                               {
+                                 ["Broker:Endpoint"]  = "http://127.0.0.1:1",
+                                 [$"Broker:{option}"] = value,
+                               }),
+                   Throws.Exception);
+
+  [Test]
+  public void NodeIdIsFoundFromTheHostName()
     => Assert.That(NodeIdentity.Resolve(new Broker
                                         {
-                                          NodeIdSource = source,
+                                          NodeIdSource = Broker.IdSource.HostName,
                                         }),
-                   Is.EqualTo(source == Broker.IdSource.HostName
-                                ? Dns.GetHostName()
-                                : LocalIpFinder.LocalIpv4Address()));
+                   Is.EqualTo(Dns.GetHostName()));
+
+  [Test]
+  public void LoopbackIsNoNodeId()
+  {
+    var options = new Broker
+                  {
+                    NodeIdSource = Broker.IdSource.Ip,
+                  };
+    var ip = LocalIpFinder.LocalIpv4Address();
+    if (ip == "127.0.0.1")
+    {
+      // The fallback of LocalIpFinder would give every agent the same node.
+      Assert.Throws<InvalidOperationException>(() => NodeIdentity.Resolve(options));
+    }
+    else
+    {
+      Assert.That(NodeIdentity.Resolve(options),
+                  Is.EqualTo(ip));
+    }
+  }
 
   [Test]
   public void ExplicitNodeIdWinsOverItsSource()
@@ -96,7 +137,7 @@ public class BrokerOptionsTests
 
   [Test]
   [NonParallelizable]
-  public void NodeNameIsReadFromTheEnvironment()
+  public async Task NodeNameIsReadFromTheEnvironment()
   {
     var previous = Environment.GetEnvironmentVariable("NODE_NAME");
     try
@@ -109,15 +150,27 @@ public class BrokerOptionsTests
                                        }),
                   Is.EqualTo("k8s-node-3"));
 
-      // Missing: fails at startup rather than falling back to another identity.
+      // Missing: the pull side fails at startup rather than falling back to another identity, the submit side
+      // does not need it.
       Environment.SetEnvironmentVariable("NODE_NAME",
                                          null);
-      Assert.Throws<InvalidOperationException>(() => Build(new Dictionary<string, string?>
-                                                           {
-                                                             ["Broker:Endpoint"]     = "http://127.0.0.1:1",
-                                                             ["Broker:Affinity"]     = "true",
-                                                             ["Broker:NodeIdSource"] = "NodeName",
-                                                           }));
+      var configuration = new ConfigurationManager();
+      configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                                          {
+                                            ["Broker:Endpoint"]     = "http://127.0.0.1:1",
+                                            ["Broker:Affinity"]     = "true",
+                                            ["Broker:NodeIdSource"] = "NodeName",
+                                          });
+      var services = new ServiceCollection();
+      services.AddLogging();
+      new QueueBuilder().Build(services,
+                               configuration,
+                               NullLogger.Instance);
+      await using var provider = services.BuildServiceProvider();
+      Assert.DoesNotThrowAsync(() => provider.GetRequiredService<IPushQueueStorage>()
+                                             .Init(CancellationToken.None));
+      Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetRequiredService<IPullQueueStorage>()
+                                                                  .Init(CancellationToken.None));
     }
     finally
     {

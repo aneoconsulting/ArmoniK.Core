@@ -451,14 +451,18 @@ public class BrokerIntegrationTests
                                   "part");
     var h      = (await PullAll(1)).Single();
     var client = provider_!.GetRequiredService<BrokerClient>();
+    var bound  = TimeSpan.FromSeconds(10);
     Assert.That(await client.AckAsync(h.MessageId,
-                                      null),
+                                      null,
+                                      bound),
                 Is.True);
     // The token designates no current distribution any more.
     Assert.That(await client.AckAsync(h.MessageId,
-                                      null),
+                                      null,
+                                      bound),
                 Is.False);
-    Assert.That(await client.NackAsync(h.MessageId),
+    Assert.That(await client.NackAsync(h.MessageId,
+                                       bound),
                 Is.False);
     await h.DisposeAsync();
   }

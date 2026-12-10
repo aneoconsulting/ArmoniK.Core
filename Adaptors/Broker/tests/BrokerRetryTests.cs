@@ -101,6 +101,61 @@ public class BrokerRetryTests
                    .GetRequiredService<IPushQueueStorage>();
   }
 
+  private IPullQueueStorage BuildPull()
+  {
+    var configuration = new ConfigurationManager();
+    configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                                        {
+                                          ["Broker:Endpoint"] = $"http://127.0.0.1:{port_}",
+                                          ["Broker:Http2"]    = "false",
+                                        });
+    var services = new ServiceCollection();
+    services.AddLogging();
+    new QueueBuilder().Build(services,
+                             configuration,
+                             NullLogger.Instance);
+    return services.BuildServiceProvider()
+                   .GetRequiredService<IPullQueueStorage>();
+  }
+
+  private static async Task<int> Pull(IPullQueueStorage pull)
+  {
+    var count = 0;
+    await foreach (var _ in pull.PullMessagesAsync("part",
+                                                   1)
+                                .WithCancellation(CancellationToken.None))
+    {
+      count++;
+    }
+
+    return count;
+  }
+
+  [Test]
+  public async Task PullAbsorbsATransientFailure()
+  {
+    var pull   = BuildPull();
+    var server = Serve([(HttpStatusCode.ServiceUnavailable, null)]);
+    Assert.That(await Pull(pull)
+                  .WaitAsync(TimeSpan.FromSeconds(10)),
+                Is.Zero);
+    await server;
+  }
+
+  [TestCase(HttpStatusCode.BadRequest)]
+  [TestCase(HttpStatusCode.NotFound)]
+  [TestCase(HttpStatusCode.Unauthorized)]
+  public async Task PullThrowsAFinalFailure(HttpStatusCode status)
+  {
+    var pull   = BuildPull();
+    var server = Serve([(status, null)]);
+    var e = Assert.ThrowsAsync<HttpRequestException>(() => Pull(pull)
+                                                       .WaitAsync(TimeSpan.FromSeconds(10)));
+    Assert.That(e!.StatusCode,
+                Is.EqualTo(status));
+    await server;
+  }
+
   [Test]
   public async Task RetryAfterIsRespected()
   {

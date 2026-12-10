@@ -75,6 +75,15 @@ internal class PullQueueStorage : IPullQueueStorage
   /// <inheritdoc />
   public Task Init(CancellationToken cancellationToken)
   {
+    // Resolved here, on the pull side only: a source that gives nothing fails at startup rather than at the first pull.
+    if (client_.ResolveNode() is
+        {
+        } node)
+    {
+      logger_.LogInformation("Broker affinity declares node {NodeId}",
+                             node);
+    }
+
     isInitialized_ = true;
     return Task.CompletedTask;
   }
