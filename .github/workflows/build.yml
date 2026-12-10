@@ -67,6 +67,7 @@ jobs:
           - Adaptors/Gcs/tests
           - Adaptors/Embed/tests
           - Standalone/tests
+          - Tests/Graph/Common/tests
         os:
           - ubuntu-latest
       fail-fast: false
@@ -254,6 +255,7 @@ jobs:
           - Adaptors/PostgreSQL/tests
           - Adaptors/Memory/tests
           - Adaptors/Embed/tests
+          - Tests/Graph/Common/tests
       fail-fast: false
     runs-on: windows-latest
     steps:
@@ -345,6 +347,8 @@ jobs:
           - worker=stream buildWorker
           - buildHtcmockClient
           - worker=htcmock buildWorker
+          - buildGraphClient
+          - worker=graph buildWorker
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -400,6 +404,8 @@ jobs:
           - dockerhubaneo/armonik_core_htcmock_test_client
           - dockerhubaneo/armonik_core_bench_test_worker
           - dockerhubaneo/armonik_core_bench_test_client
+          - dockerhubaneo/armonik_core_graph_test_worker
+          - dockerhubaneo/armonik_core_graph_test_client
     steps:
     - name: Login to Docker Hub
       uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
@@ -1527,6 +1533,131 @@ jobs:
           bash tools/export_mongodb.sh
           tar -cvf - *.json | aws s3 cp - "s3://$AWS_LOG_BUCKET_NAME/core-pipeline/${{ github.run_number }}/${{ github.run_attempt }}/runBench-${{ matrix.runner }}-database.tar.gz"
 
+  runGraph:
+    needs:
+      - versionning
+      - images
+    env:
+      VERSION: ${{ needs.versionning.outputs.version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        database:
+          - mongo
+          - postgresql
+    runs-on: ubuntu-latest
+    name: Graph ${{ matrix.database }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ env.REPOSITORY }}
+          ref: ${{ env.REFERENCE }}
+
+      - name: Setup just
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
+        with:
+          tool: just
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: latest
+
+      - name: Use GCR cache
+        run: |
+          cat <<EOF | sudo tee /etc/docker/daemon.json
+          {
+            "registry-mirrors": ["https://mirror.gcr.io"]
+          }
+          EOF
+          sudo systemctl restart docker
+
+      - name: Build images
+        if: ${{ env.REPOSITORY != github.repository }}
+        run: |
+          tools/retry.sh -w 60 -r 2 -- just tag=${VERSION} worker=graph build-all
+          tools/retry.sh -w 60 -r 2 -- just tag=${VERSION} buildGraphClient
+
+      - name: Deploy Core
+        run: |
+          MONITOR_PREFIX="monitor/deploy/" tools/retry.sh -w 30 -- tools/monitor.sh \
+            just log_level=Information tag=${VERSION} queue=activemq worker=graph database=${{ matrix.database }} deploy
+          sleep 10
+
+      - name: Run Graph test - default (200 tasks)
+        timeout-minutes: 6
+        run: |
+          MONITOR_PREFIX="monitor/graph-default/" tools/monitor.sh \
+            docker run --net armonik_network --rm \
+            -e GraphOptions__NTasks=200 \
+            -e GraphOptions__TaskDuration=const:10 \
+            -e GraphOptions__Timeout=00:05:00 \
+            -e GrpcClient__Endpoint=http://armonik.control.submitter:1080 \
+            dockerhubaneo/armonik_core_graph_test_client:$VERSION
+      - name: Run Graph test - long chain (100 tasks, 2 tasks per graph, 100 tasks on the critical path)
+        timeout-minutes: 6
+        run: |
+          MONITOR_PREFIX="monitor/graph-chain/" tools/monitor.sh \
+            docker run --net armonik_network --rm \
+            -e GraphOptions__NTasks=100 \
+            -e GraphOptions__GraphTasks=const:2 \
+            -e GraphOptions__TaskDuration=const:10 \
+            -e GraphOptions__Timeout=00:05:00 \
+            -e GrpcClient__Endpoint=http://armonik.control.submitter:1080 \
+            dockerhubaneo/armonik_core_graph_test_client:$VERSION
+      - name: Run Graph test - fan-in (one graph of 500 tasks, up to 147 tasks waiting on the same output)
+        timeout-minutes: 6
+        run: |
+          MONITOR_PREFIX="monitor/graph-fan-in/" tools/monitor.sh \
+            docker run --net armonik_network --rm \
+            -e GraphOptions__NTasks=500 \
+            -e GraphOptions__GraphTasks=const:500 \
+            -e GraphOptions__Levels=3 \
+            -e GraphOptions__ParentChoice=zipf:1.5 \
+            -e GraphOptions__DependenciesPerTask=uniform:1:8 \
+            -e GraphOptions__TaskDuration=const:10 \
+            -e GraphOptions__Timeout=00:05:00 \
+            -e GrpcClient__Endpoint=http://armonik.control.submitter:1080 \
+            dockerhubaneo/armonik_core_graph_test_client:$VERSION
+      - name: Show logs
+        if: ${{ always() }}
+        run: docker cp fluentd:/armonik-logs.json -
+      - name: Upload logs
+        if: ${{ always() && env.REPOSITORY == github.repository }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_LOG_BUCKET_NAME: ${{ secrets.AWS_LOG_BUCKET_NAME }}
+        run: |
+          docker cp fluentd:/armonik-logs.json - | gzip -c | aws s3 cp - "s3://$AWS_LOG_BUCKET_NAME/core-pipeline/${{ github.run_number }}/${{ github.run_attempt }}/runGraph-${{ matrix.database }}.json.gz"
+          tar -czf - monitor/ | aws s3 cp - "s3://$AWS_LOG_BUCKET_NAME/core-pipeline/${{ github.run_number }}/${{ github.run_attempt }}/runGraph-${{ matrix.database }}-monitor.tar.gz"
+      - name: Collect docker container logs
+        if: ${{ always() }}
+        uses: jwalton/gh-docker-logs@2741064ab9d7af54b0b1ffb6076cf64c16f0220e # v2
+        with:
+          dest: './container-logs'
+      - name: Show docker container logs
+        if: ${{ always() }}
+        run: find ./container-logs -type f -name "*.log" -exec echo "===== {} =====" \; -exec cat "{}" \;
+      - name: Upload docker container logs
+        if: ${{ always() && env.REPOSITORY == github.repository }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_LOG_BUCKET_NAME: ${{ secrets.AWS_LOG_BUCKET_NAME }}
+        run: |
+          tar -cvf - ./container-logs | aws s3 cp - "s3://$AWS_LOG_BUCKET_NAME/core-pipeline/${{ github.run_number }}/${{ github.run_attempt }}/runGraph-${{ matrix.database }}-container-logs.tar.gz"
+      - name: Export and upload database
+        if: ${{ always() && env.REPOSITORY == github.repository && matrix.database == 'mongo' }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_LOG_BUCKET_NAME: ${{ secrets.AWS_LOG_BUCKET_NAME }}
+        run: |
+          bash tools/export_mongodb.sh
+          tar -cvf - *.json | aws s3 cp - "s3://$AWS_LOG_BUCKET_NAME/core-pipeline/${{ github.run_number }}/${{ github.run_attempt }}/runGraph-${{ matrix.database }}-database.tar.gz"
+
   runCrash:
     needs:
       - versionning
@@ -1948,6 +2079,7 @@ jobs:
       - testStreamDC
       - images
       - runBench
+      - runGraph
       - runCrash
       - healthCheckTest
       - testConnectivity
