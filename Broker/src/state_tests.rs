@@ -788,6 +788,8 @@ enum Op {
     Ack(u8),
     Nack(u8, u8),
     Tick(u16),
+    /// Time passes beyond the lease with no renewal: every held message expires.
+    Expire(u16),
     StaleAck(u8),
     Sleep(u8, u16),
 }
@@ -799,6 +801,7 @@ fn op() -> impl Strategy<Value = Op> {
         any::<u8>().prop_map(Op::Ack),
         (any::<u8>(), 0u8..3).prop_map(|(i, p)| Op::Nack(i, p)),
         (0u16..40_000).prop_map(Op::Tick),
+        (0u16..40_000).prop_map(Op::Expire),
         any::<u8>().prop_map(Op::StaleAck),
         (0u8..3, 0u16..20_000).prop_map(|(c, w)| Op::Sleep(c, w)),
     ]
@@ -810,6 +813,7 @@ proptest! {
     #[test]
     fn invariants_hold_under_random_operations(ops in proptest::collection::vec(op(), 1..200), limit in proptest::option::of(1u32..4)) {
         let mut cfg = Config::for_tests();
+        let lease_ms = cfg.lease_ms;
         cfg.max_in_flight_per_key = limit;
         cfg.max_keys_per_partition = 4;
         let mut s = state_with(cfg);
@@ -854,6 +858,13 @@ proptest! {
                     s.renew(&held_tokens, now);
                     s.tick(now);
                 }
+                Op::Expire(dt) => {
+                    now += lease_ms + 1 + u64::from(dt);
+                    s.tick(now);
+                    for d in &held {
+                        prop_assert!(!s.inspect(&tok(d), now).is_in_flight(), "a lease outlived its deadline without renewal");
+                    }
+                }
                 Op::StaleAck(i) if !spent.is_empty() => {
                     let d = &spent[i as usize % spent.len()];
                     // A spent token may only be acknowledged if the very same distribution is still current.
@@ -888,7 +899,11 @@ proptest! {
                 }
             }
             sleeping = still;
-            held.retain(|d| s.inspect(&tok(d), now).is_in_flight());
+            // A message no longer in flight (its lease expired) is redelivered under another token: the old
+            // one must not settle it (StaleAck).
+            let (alive, lost): (Vec<_>, Vec<_>) = held.drain(..).partition(|d| s.inspect(&tok(d), now).is_in_flight());
+            held = alive;
+            spent.extend(lost);
             s.check();
         }
         prop_assert_eq!(s.held_for_tests().0, enqueued - acked);
