@@ -20,6 +20,11 @@ pub struct Config {
     /// Address and port the server listens on, for HTTP/1.1 and HTTP/2 (h2c or TLS).
     #[arg(long, env = "BROKER_LISTEN", default_value = "0.0.0.0:8080")]
     pub listen: SocketAddr,
+    /// Optional cleartext listener serving only `/v1/health` and `/metrics`, for probes and
+    /// scrapers that cannot speak to a TLS listener, or present the client certificate that
+    /// mutual TLS requires (a Kubernetes `httpGet` probe, `armonik-broker health`).
+    #[arg(long, env = "BROKER_HEALTH_LISTEN")]
+    pub health_listen: Option<SocketAddr>,
     /// PEM certificate chain; enables TLS.
     #[arg(long, env = "BROKER_TLS_CERT", requires = "tls_key")]
     pub tls_cert: Option<PathBuf>,
@@ -45,6 +50,8 @@ pub struct Config {
     #[arg(long, env = "BROKER_MAX_MESSAGES", value_parser = clap::value_parser!(u64).range(1..), default_value_t = 10_000_000)]
     pub max_messages: u64,
     /// Messages per block of the capacity pool: partitions take and return capacity by blocks.
+    /// A partition keeps one spare block while it holds messages, and gives it back within
+    /// a second once it holds none.
     #[arg(long, env = "BROKER_BLOCK_MESSAGES", value_parser = clap::value_parser!(u64).range(1..), default_value_t = 32_768)]
     pub block_messages: u64,
     /// Fraction of `max_messages` from which enqueue answers report a `high` occupancy,
@@ -53,7 +60,7 @@ pub struct Config {
     pub soft_threshold: f64,
     /// Messages of one key delivered and not yet settled at most; a key at its limit is
     /// skipped until one settles. Unlimited by default.
-    #[arg(long, env = "BROKER_MAX_IN_FLIGHT_PER_KEY")]
+    #[arg(long, env = "BROKER_MAX_IN_FLIGHT_PER_KEY", value_parser = clap::value_parser!(u32).range(1..))]
     pub max_in_flight_per_key: Option<u32>,
 
     // ---------------------------------------------------------------- delivery
@@ -114,11 +121,13 @@ pub struct Config {
     #[arg(
         long,
         env = "BROKER_DEFAULT_PIVOT_BYTES",
+        value_parser = non_negative,
         default_value_t = 3_145_728.0
     )]
     pub default_pivot_bytes: f64,
-    /// How long a node that stopped pulling keeps its mirror, once nothing of it is in
-    /// flight; its cache is assumed lost beyond.
+    /// How long a node that stopped pulling is remembered, with its mirror, once nothing of
+    /// it is in flight; its cache is assumed lost beyond. Never less than `max_wait_ms`,
+    /// the longest a pull of it can sleep.
     #[arg(long, env = "BROKER_NODE_FORGET_MS", default_value_t = 21_600_000)]
     pub node_forget_ms: u64,
     /// Ignores the nodes declared by pulls: every queue is served in FIFO order.
@@ -153,6 +162,17 @@ fn fraction(s: &str) -> Result<f64, String> {
         Ok(v)
     } else {
         Err(format!("{v} is not in (0, 1]"))
+    }
+}
+
+/// A finite number, zero or more: NaN would make every affinity score NaN, which silently
+/// disables the reordering.
+fn non_negative(s: &str) -> Result<f64, String> {
+    let v: f64 = s.parse().map_err(|e| format!("{e}"))?;
+    if v.is_finite() && v >= 0.0 {
+        Ok(v)
+    } else {
+        Err(format!("{v} is not a finite number, zero or more"))
     }
 }
 
@@ -206,11 +226,23 @@ mod tests {
             "--wake-per-drain",
             "--actor-queue",
             "--ping-ms",
+            "--max-in-flight-per-key",
         ] {
             let e = parse(&[opt, "0"]).expect_err(&format!("{opt} 0 must be refused"));
             assert_eq!(e.kind(), clap::error::ErrorKind::ValueValidation, "{opt}");
             assert!(parse(&[opt, "1"]).is_ok(), "{opt} 1 must be accepted");
         }
+    }
+
+    #[test]
+    fn the_default_pivot_is_finite_and_not_negative() {
+        for v in ["-1", "NaN", "inf"] {
+            assert!(
+                parse(&["--default-pivot-bytes", v]).is_err(),
+                "{v} must be refused"
+            );
+        }
+        assert!(parse(&["--default-pivot-bytes", "0"]).is_ok());
     }
 
     #[test]

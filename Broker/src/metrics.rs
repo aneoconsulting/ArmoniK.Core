@@ -46,6 +46,16 @@ impl Pool {
     pub fn capacity_messages(&self) -> u64 {
         self.total * self.block
     }
+
+    #[cfg(test)]
+    pub fn free_for_tests(&self) -> u64 {
+        self.free.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub fn total_for_tests(&self) -> u64 {
+        self.total
+    }
 }
 
 /// Counters of one partition, written by its actor only.

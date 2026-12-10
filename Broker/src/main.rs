@@ -24,15 +24,38 @@ async fn shutdown_signal() {
     tracing::info!("shutdown requested");
 }
 
-/// `armonik-broker health`: container health probe without extra tooling.
+/// `armonik-broker health`: container health probe without extra tooling. It speaks cleartext
+/// HTTP/1.1, so it targets `BROKER_HEALTH_LISTEN` when set, `BROKER_LISTEN` otherwise; with TLS
+/// enabled and no health listener it cannot reach the server and says so.
 fn health_probe() -> ! {
     use std::io::{Read, Write};
-    let port = std::env::var("BROKER_LISTEN")
-        .ok()
-        .and_then(|l| l.rsplit(':').next().map(str::to_string))
-        .unwrap_or_else(|| "8080".into());
-    let ok = std::net::TcpStream::connect(format!("127.0.0.1:{port}"))
-        .and_then(|mut s| {
+    let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let listen = match (var("BROKER_HEALTH_LISTEN"), var("BROKER_TLS_CERT")) {
+        (Some(health), _) => health,
+        (None, Some(_)) => {
+            eprintln!(
+                "armonik-broker health needs BROKER_HEALTH_LISTEN when TLS is enabled: it speaks cleartext"
+            );
+            std::process::exit(1)
+        }
+        (None, None) => var("BROKER_LISTEN").unwrap_or_else(|| "0.0.0.0:8080".into()),
+    };
+    let ok = listen
+        .parse::<std::net::SocketAddr>()
+        .map(|mut addr| {
+            // A wildcard address is reached through the loopback of its family.
+            if addr.ip().is_unspecified() {
+                addr.set_ip(match addr {
+                    std::net::SocketAddr::V4(_) => std::net::Ipv4Addr::LOCALHOST.into(),
+                    std::net::SocketAddr::V6(_) => std::net::Ipv6Addr::LOCALHOST.into(),
+                });
+            }
+            addr
+        })
+        .map_err(std::io::Error::other)
+        .and_then(|addr| {
+            let mut s =
+                std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(3))?;
             s.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
             s.write_all(
                 b"GET /v1/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",

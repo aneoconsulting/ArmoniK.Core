@@ -8,7 +8,10 @@ source of truth.
 
 - HTTP/1.1 and HTTP/2 (h2 through ALPN, or cleartext h2c for development). Same API.
 - Optional TLS; mutual TLS when a client certificate authority is configured. No per-operation
-  authorization.
+  authorization. An optional second listener (`health_listen`), always cleartext, serves only
+  `/v1/health` and `/metrics`, for probes and scrapers that cannot present a client certificate.
+- A connection that sends no complete request within 10 s of being accepted (TLS handshake
+  included) is closed.
 - Bodies in `application/json`, UTF-8. Body sizes are capped by `max_body_bytes` (64 KiB by default).
 - Every response carries the **`X-Broker-Epoch`** header: an unsigned 32-bit integer in decimal, drawn
   at random at startup. A change means that the content of the queue was lost.
@@ -132,8 +135,9 @@ Response `200`:
 - `wait_ms`: **capped** by `max_wait_ms` (10 min by default); 0 when absent, that is an immediate
   answer.
 - `node` and each of its fields are optional; without `node.id`, affinity is inactive for this pull.
-  The server keeps the last declaration of each node, and forgets it after `node_forget_ms` without a
-  pull from it.
+  The server keeps the last declaration of each node, and forgets it, mirror included, after
+  `node_forget_ms` (never less than `max_wait_ms`) without a pull from it and with nothing of it in
+  flight; a later pull declares it anew, with an empty mirror.
 - The partition is created if it does not exist.
 - **Partial** return as soon as at least one message is available.
 
@@ -206,8 +210,8 @@ Same safety rule as the ack. Response `200`: `{ "applied": n, "ignored": m }`.
 | `GET /v1/partitions/{p}/peek` | `{ "heads": [ { "key", "priority", "task_id" } ] }`: head of each non-empty key and priority pair, at most 1000 |
 | `GET /v1/messages/{token}` | `{ "state": "in-flight", "task_id", "partition", "node_id", "dispatched_age_ms", "attempts" }` or `{ "state": "stale" }` |
 | `DELETE /v1/partitions/{p}` | `204`; deletes messages, leases and keys; waiting pulls get `204` and the tokens issued become stale. The partition no longer counts against `max_partitions`, but its index is never reused: once 65535 partitions were created since startup, creating another gets `409 partition-limit` until a restart |
-| `GET /v1/health` | `200 { "status": "ok" }`, or `503 { "status": "shutting-down" }` during shutdown, in `application/json` and without `Retry-After` |
-| `GET /metrics` | Prometheus text format |
+| `GET /v1/health` | `200 { "status": "ok" }`, or `503 { "status": "shutting-down" }` during shutdown, in `application/json` and without `Retry-After`. Also served by the `health_listen` listener |
+| `GET /metrics` | Prometheus text format. Also served by the `health_listen` listener |
 
 An unknown partition read returns zero counters, not `404`.
 
