@@ -80,7 +80,7 @@ pub async fn serve(
     let cfg = reg.cfg.clone();
     let tls = tls_config(&cfg)?.map(TlsAcceptor::from);
     let listener = TcpListener::bind(cfg.listen).await?;
-    tracing::info!(listen = %cfg.listen, tls = tls.is_some(), mtls = cfg.tls_client_ca.is_some(), epoch = reg.epoch, "broker listening");
+    tracing::info!(listen = %cfg.listen, tls = tls.is_some(), mtls = tls.is_some() && cfg.tls_client_ca.is_some(), epoch = reg.epoch, "broker listening");
 
     let app = crate::http::app(reg.clone());
     let ping = Duration::from_millis(cfg.ping_ms);
