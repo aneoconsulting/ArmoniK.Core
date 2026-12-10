@@ -17,6 +17,7 @@
 
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
@@ -69,7 +70,10 @@ public class BrokerTlsTests
   [TearDown]
   public void TearDown()
   {
-    if (server_ is { HasExited: false })
+    if (server_ is
+        {
+          HasExited: false,
+        })
     {
       server_.Kill();
       server_.WaitForExit();
@@ -125,7 +129,7 @@ public class BrokerTlsTests
     info.Environment["BROKER_LISTEN"]   = $"127.0.0.1:{port}";
     info.Environment["BROKER_TLS_CERT"] = certFile;
     info.Environment["BROKER_TLS_KEY"]  = keyFile;
-    server_ = Process.Start(info)!;
+    server_                             = Process.Start(info)!;
     server_.BeginOutputReadLine();
     server_.BeginErrorReadLine();
     for (var i = 0; i < 100; i++)
@@ -137,12 +141,12 @@ public class BrokerTlsTests
 
       try
       {
-        using var tcp = new System.Net.Sockets.TcpClient();
+        using var tcp = new TcpClient();
         await tcp.ConnectAsync(IPAddress.Loopback,
                                port);
         return port;
       }
-      catch (System.Net.Sockets.SocketException)
+      catch (SocketException)
       {
         await Task.Delay(50);
       }
@@ -158,9 +162,9 @@ public class BrokerTlsTests
     var configuration = new ConfigurationManager();
     configuration.AddInMemoryCollection(new Dictionary<string, string?>
                                         {
-                                          ["Broker:Endpoint"]          = $"https://localhost:{port}",
-                                          ["Broker:CaFile"]            = Path.Combine(dir_!,
-                                                                                      "ca.pem"),
+                                          ["Broker:Endpoint"] = $"https://localhost:{port}",
+                                          ["Broker:CaFile"] = Path.Combine(dir_!,
+                                                                           "ca.pem"),
                                           ["Broker:AllowHostMismatch"] = allowHostMismatch.ToString(),
                                           // A rejected certificate is a network failure, retried until this duration.
                                           ["Broker:MaxRetryDuration"] = "00:00:01",

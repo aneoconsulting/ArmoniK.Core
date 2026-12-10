@@ -63,7 +63,7 @@ public static class Affinity
   public static uint Hash(string id)
   {
     var max = Encoding.UTF8.GetMaxByteCount(id.Length);
-    Span<byte> buffer = max <= 256
+    var buffer = max <= 256
                    ? stackalloc byte[max]
                    : new byte[max];
     var length = Encoding.UTF8.GetBytes(id,

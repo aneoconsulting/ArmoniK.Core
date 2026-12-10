@@ -15,7 +15,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
@@ -33,13 +32,13 @@ namespace ArmoniK.Core.Adapters.Broker;
 
 internal class PushQueueStorage : IPushQueueStorage
 {
-  private readonly BrokerClient           client_;
+  private readonly BrokerClient              client_;
   private readonly ILogger<PushQueueStorage> logger_;
-  private readonly Broker                 options_;
+  private readonly Broker                    options_;
   private          bool                      isInitialized_;
 
-  public PushQueueStorage(BrokerClient           client,
-                          Broker                 options,
+  public PushQueueStorage(BrokerClient              client,
+                          Broker                    options,
                           ILogger<PushQueueStorage> logger)
   {
     client_  = client;
@@ -62,7 +61,7 @@ internal class PushQueueStorage : IPushQueueStorage
       foreach (var chunk in group.Chunk(client_.MaxBatchItems))
       {
         var items = chunk.Select(m => new BrokerClient.EnqueueItem(m.TaskId,
-                                                                      AffinityOf(m)))
+                                                                   AffinityOf(m)))
                          .ToList();
         await EnqueueAsync(partitionId,
                            group.Key.FairnessKey,
@@ -75,6 +74,23 @@ internal class PushQueueStorage : IPushQueueStorage
 
     logger_.LogDebug("Pushed messages to broker partition {PartitionId}",
                      partitionId);
+  }
+
+  /// <inheritdoc />
+  public bool UsesDataDependencies
+    => options_.Affinity;
+
+  /// <inheritdoc />
+  public Task<HealthCheckResult> Check(HealthCheckTag tag)
+    => Task.FromResult(isInitialized_
+                         ? HealthCheckResult.Healthy()
+                         : HealthCheckResult.Unhealthy("Plugin is not yet initialized."));
+
+  /// <inheritdoc />
+  public Task Init(CancellationToken cancellationToken)
+  {
+    isInitialized_ = true;
+    return Task.CompletedTask;
   }
 
   /// <summary>
@@ -117,33 +133,21 @@ internal class PushQueueStorage : IPushQueueStorage
 
   private BrokerClient.AffinityBody? AffinityOf(MessageData message)
   {
-    if (!options_.Affinity || message.Dependencies is not { Count: > 0 } deps)
+    if (!options_.Affinity || message.Dependencies is not
+        {
+          Count: > 0,
+        } deps)
     {
       return null;
     }
 
-    return Affinity.Select(deps) is { } a
+    return Affinity.Select(deps) is
+           {
+           } a
              ? new BrokerClient.AffinityBody(a.Hashes,
                                              a.WireSizes(),
                                              a.DepCount,
                                              a.TotalSize)
              : null;
-  }
-
-  /// <inheritdoc />
-  public bool UsesDataDependencies
-    => options_.Affinity;
-
-  /// <inheritdoc />
-  public Task<HealthCheckResult> Check(HealthCheckTag tag)
-    => Task.FromResult(isInitialized_
-                         ? HealthCheckResult.Healthy()
-                         : HealthCheckResult.Unhealthy("Plugin is not yet initialized."));
-
-  /// <inheritdoc />
-  public Task Init(CancellationToken cancellationToken)
-  {
-    isInitialized_ = true;
-    return Task.CompletedTask;
   }
 }

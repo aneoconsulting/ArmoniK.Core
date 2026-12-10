@@ -65,12 +65,12 @@ public sealed class TaskHandler : IAsyncDisposable
   private readonly IAgentHandler                         agentHandler_;
   private readonly string                                cache_;
   private readonly double                                cacheEvictionThreshold_;
+  private readonly DataCacheMetrics                      dataCacheMetrics_;
   private readonly DataPrefetcher                        dataPrefetcher_;
   private readonly TimeSpan                              delayBeforeAcquisition_;
   private readonly CancellationTokenSource               earlyCts_;
   private readonly ExceptionManager                      exceptionManager_;
   private readonly string                                folder_;
-  private readonly DataCacheMetrics                      dataCacheMetrics_;
   private readonly FunctionExecutionMetrics<TaskHandler> functionExecutionMetrics_;
   private readonly HealthCheckRecord                     healthCheckRecord_;
   private readonly CancellationTokenSource               lateCts_;

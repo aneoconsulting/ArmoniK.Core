@@ -349,11 +349,12 @@ internal static class Program
                                                                                                                       {
                                                                                                                         Enumerable.Range(0,
                                                                                                                                          benchOptions.SharedDataCount)
-                                                                                                                                  .Select(i => new CreateResultsMetaDataRequest.
-                                                                                                                                                 Types.ResultCreate
-                                                                                                                                                 {
-                                                                                                                                                   Name = $"shared {i}",
-                                                                                                                                                 }),
+                                                                                                                                  .Select(i => new
+                                                                                                                                               CreateResultsMetaDataRequest
+                                                                                                                                               .Types.ResultCreate
+                                                                                                                                               {
+                                                                                                                                                 Name = $"shared {i}",
+                                                                                                                                               }),
                                                                                                                       },
                                                                                                                     });
                                                         var idByName = created.Results.ToDictionary(raw => raw.Name,

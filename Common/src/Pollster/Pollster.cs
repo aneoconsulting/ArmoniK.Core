@@ -58,6 +58,7 @@ public class Pollster : IInitializable
   // Fields documentation
   private readonly ActivitySource             activitySource_;
   private readonly IAgentHandler              agentHandler_;
+  private readonly DataCacheMetrics           dataCacheMetrics_;
   private readonly DataPrefetcher             dataPrefetcher_;
   private readonly ExceptionManager           exceptionManager_;
   private readonly HealthCheckRecord          healthCheckRecord_;
@@ -65,7 +66,6 @@ public class Pollster : IInitializable
   private readonly ILoggerFactory             loggerFactory_;
   private readonly int                        messageBatchSize_;
   private readonly QueueMessageReleaser       messageReleaser_;
-  private readonly DataCacheMetrics           dataCacheMetrics_;
   private readonly MeterHolder                meterHolder_;
   private readonly IObjectStorage             objectStorage_;
   private readonly string                     ownerPodId_;

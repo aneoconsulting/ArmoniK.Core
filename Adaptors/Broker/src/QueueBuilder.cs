@@ -60,7 +60,8 @@ public class QueueBuilder : IDependencyInjectionBuildable
 
     if (options.Affinity && options.CacheCapacityBytes <= 0)
     {
-      throw new InvalidOperationException($"{Broker.SettingSection}:{nameof(Broker.CacheCapacityBytes)} must be positive with {Broker.SettingSection}:{nameof(Broker.Affinity)}");
+      throw new
+        InvalidOperationException($"{Broker.SettingSection}:{nameof(Broker.CacheCapacityBytes)} must be positive with {Broker.SettingSection}:{nameof(Broker.Affinity)}");
     }
 
     if (options.Affinity)
@@ -115,8 +116,8 @@ public class QueueBuilder : IDependencyInjectionBuildable
     if (!string.IsNullOrEmpty(options.CaFile))
     {
       handler.SslOptions.RemoteCertificateValidationCallback = CertificateValidator.CreateCallback(options.CaFile,
-                                                                                                  options.AllowHostMismatch,
-                                                                                                  logger);
+                                                                                                   options.AllowHostMismatch,
+                                                                                                   logger);
     }
 
     return handler;

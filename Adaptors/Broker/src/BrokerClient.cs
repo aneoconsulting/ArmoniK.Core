@@ -123,7 +123,9 @@ internal sealed class BrokerClient : IAsyncDisposable
     using var cts = once is null
                       ? null
                       : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-    if (once is { } timeout)
+    if (once is
+        {
+        } timeout)
     {
       cts!.CancelAfter(timeout);
       request.Options.Set(RetryHandler.Disabled,
@@ -242,7 +244,10 @@ internal sealed class BrokerClient : IAsyncDisposable
                                               timeout,
                                               cancellationToken)
                  .ConfigureAwait(false);
-    return body?.Unknown is not { Count: > 0 };
+    return body?.Unknown is not
+           {
+             Count: > 0,
+           };
   }
 
   /// <summary>
@@ -255,9 +260,9 @@ internal sealed class BrokerClient : IAsyncDisposable
                                    OutputsBody? outputs)
     => Applied(await PostAsync<SettleResponse>("v1/ack",
                                                new AckBody([
-                                                             new AckItem(token,
-                                                                         outputs),
-                                                           ]),
+                                                 new AckItem(token,
+                                                             outputs),
+                                               ]),
                                                null,
                                                disposed_.Token)
                  .ConfigureAwait(false));
@@ -270,13 +275,19 @@ internal sealed class BrokerClient : IAsyncDisposable
   /// </returns>
   public async Task<bool> NackAsync(string token)
     => Applied(await PostAsync<SettleResponse>("v1/nack",
-                                               new NackBody([new NackItem(token, "requeue")]),
+                                               new NackBody([
+                                                 new NackItem(token,
+                                                              "requeue"),
+                                               ]),
                                                null,
                                                disposed_.Token)
                  .ConfigureAwait(false));
 
   private static bool Applied(SettleResponse? response)
-    => response is not { Ignored: > 0 };
+    => response is not
+       {
+         Ignored: > 0,
+       };
 
   // ------------------------------------------------------------------ wire types
 

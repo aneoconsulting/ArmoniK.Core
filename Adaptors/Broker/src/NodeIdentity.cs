@@ -43,10 +43,11 @@ internal static class NodeIdentity
                Broker.IdSource.HostName => Dns.GetHostName(),
                Broker.IdSource.Ip       => LocalIpFinder.LocalIpv4Address(),
                Broker.IdSource.NodeName => Environment.GetEnvironmentVariable("NODE_NAME"),
-               _                     => throw new ArgumentOutOfRangeException(nameof(options)),
+               _                        => throw new ArgumentOutOfRangeException(nameof(options)),
              };
     return string.IsNullOrEmpty(id)
-             ? throw new InvalidOperationException($"{Broker.SettingSection}:{nameof(Broker.NodeIdSource)} is {options.NodeIdSource} but gives no identifier; inject NODE_NAME from spec.nodeName or set {Broker.SettingSection}:{nameof(Broker.NodeId)}")
+             ? throw new
+                 InvalidOperationException($"{Broker.SettingSection}:{nameof(Broker.NodeIdSource)} is {options.NodeIdSource} but gives no identifier; inject NODE_NAME from spec.nodeName or set {Broker.SettingSection}:{nameof(Broker.NodeId)}")
              : id;
   }
 }
