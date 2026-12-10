@@ -64,6 +64,10 @@ public class LocalStorage
   ///   Number of chunks of an object read or written concurrently, at their offsets in its file.
   ///   On a parallel file system, several streams on one file reach a higher throughput than one, if
   ///   <see cref="ChunkSize" /> is large enough (a few MiB).
+  ///   Above 1, input chunks larger than <see cref="ChunkSize" /> are sliced to <see cref="ChunkSize" /> so that
+  ///   they are written concurrently: use a <see cref="ChunkSize" /> of 1 MiB or more, ideally the stripe size of the
+  ///   file system, since smaller chunks cost more than they gain (up to 36% slower writes measured with 64 KiB).
+  ///   A read keeps up to (<see cref="ChunkParallelism" /> + 2) chunks in memory.
   ///   1 (the default) reads and writes the chunks one after the other; 0 uses the number of threads, and a negative
   ///   value removes the limit.
   /// </summary>

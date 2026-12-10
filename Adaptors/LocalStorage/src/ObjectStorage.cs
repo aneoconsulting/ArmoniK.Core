@@ -138,9 +138,13 @@ public class ObjectStorage : IObjectStorage
     {
       // Small chunks are merged up to ChunkSize. Each chunk is written at its offset, computed in order, so that
       // ChunkParallelism chunks can be written concurrently.
+      // With concurrent writes, large chunks are also sliced (without copy) to ChunkSize, so that they are written
+      // in parallel; otherwise they are written whole, in a single call.
       long offset = 0;
       size = await valueChunks.Rechunk(chunkSize_,
-                                       int.MaxValue)
+                                       chunkParallelism_ == 1
+                                         ? int.MaxValue
+                                         : chunkSize_)
                               .Select(chunk =>
                                       {
                                         var at = offset;
