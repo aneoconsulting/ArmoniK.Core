@@ -17,6 +17,9 @@ RUN set -eux; \
     fi; \
     rustup target add "$target"; \
     echo "$target" > /target; echo "$cc" > /cc
+# Embeds the dependency tree in the binary, so that the SBOM attested with `--sbom true` lists the
+# crates: a static Rust binary carries no package metadata the scanner (syft) could read otherwise.
+RUN cargo install cargo-auditable --version 0.7.8 --locked
 WORKDIR /src
 COPY Broker/Cargo.toml Broker/Cargo.lock ./
 COPY Broker/src src
@@ -26,7 +29,7 @@ RUN set -eux; \
     target="$(cat /target)"; cc="$(cat /cc)"; \
     export "CC_$(echo "$target" | tr - _)=$cc"; \
     export "CARGO_TARGET_$(echo "$target" | tr a-z- A-Z_)_LINKER=$cc"; \
-    cargo build --release --locked --target "$target"; \
+    cargo auditable build --release --locked --target "$target"; \
     mkdir /out; \
     cp "target/$target/release/armonik-broker" /out/ 2>/dev/null || cp "target/$target/release/armonik-broker.exe" /out/
 
