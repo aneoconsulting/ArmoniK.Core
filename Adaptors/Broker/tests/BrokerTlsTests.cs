@@ -94,9 +94,38 @@ public class BrokerTlsTests
   private Process?          server_;
 
   /// <summary>
-  ///   Issues a server certificate for <paramref name="host" /> and starts the broker with it.
+  ///   Issues a client certificate of the test CA, and writes it with its key in the test directory.
   /// </summary>
-  private async Task<int> StartServer(string host)
+  private (string Cert, string Key) IssueClientCertificate()
+  {
+    using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    var request = new CertificateRequest("CN=polling-agent",
+                                         key,
+                                         HashAlgorithmName.SHA256);
+    request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.2")],
+                                                                        false));
+    using var cert = request.Create(ca_!,
+                                    DateTimeOffset.UtcNow.AddHours(-1),
+                                    DateTimeOffset.UtcNow.AddHours(1),
+                                    RandomNumberGenerator.GetBytes(16));
+    var certFile = Path.Combine(dir_!,
+                                "client.pem");
+    var keyFile = Path.Combine(dir_!,
+                               "client.key");
+    File.WriteAllText(certFile,
+                      cert.ExportCertificatePem());
+    File.WriteAllText(keyFile,
+                      key.ExportPkcs8PrivateKeyPem());
+    return (certFile, keyFile);
+  }
+
+  /// <summary>
+  ///   Issues a server certificate for <paramref name="host" /> and starts the broker with it; with
+  ///   <paramref name="mutual" />, the broker requires a client certificate of the test CA.
+  /// </summary>
+  private async Task<int> StartServer(string host,
+                                      bool   mutual     = false,
+                                      int?   healthPort = null)
   {
     using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
     var request = new CertificateRequest($"CN={host}",
@@ -129,7 +158,18 @@ public class BrokerTlsTests
     info.Environment["BROKER_LISTEN"]   = $"127.0.0.1:{port}";
     info.Environment["BROKER_TLS_CERT"] = certFile;
     info.Environment["BROKER_TLS_KEY"]  = keyFile;
-    server_                             = Process.Start(info)!;
+    if (mutual)
+    {
+      info.Environment["BROKER_TLS_CLIENT_CA"] = Path.Combine(dir_!,
+                                                              "ca.pem");
+    }
+
+    if (healthPort is not null)
+    {
+      info.Environment["BROKER_HEALTH_LISTEN"] = $"127.0.0.1:{healthPort}";
+    }
+
+    server_ = Process.Start(info)!;
     server_.BeginOutputReadLine();
     server_.BeginErrorReadLine();
     for (var i = 0; i < 100; i++)
@@ -156,19 +196,28 @@ public class BrokerTlsTests
     return 0;
   }
 
-  private async Task<bool> Healthy(int  port,
-                                   bool allowHostMismatch = false)
+  private async Task<bool> Healthy(int                        port,
+                                   bool                       allowHostMismatch = false,
+                                   (string Cert, string Key)? client            = null,
+                                   string                     maxRetryDuration  = "00:01:00")
   {
+    var settings = new Dictionary<string, string?>
+                   {
+                     ["Broker:Endpoint"] = $"https://localhost:{port}",
+                     ["Broker:CaFile"] = Path.Combine(dir_!,
+                                                      "ca.pem"),
+                     ["Broker:AllowHostMismatch"] = allowHostMismatch.ToString(),
+                     // A rejected certificate is final: it must fail well before this duration.
+                     ["Broker:MaxRetryDuration"] = maxRetryDuration,
+                   };
+    if (client is var (cert, key))
+    {
+      settings["Broker:ClientCertificateFile"] = cert;
+      settings["Broker:ClientKeyFile"]         = key;
+    }
+
     var configuration = new ConfigurationManager();
-    configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                                        {
-                                          ["Broker:Endpoint"] = $"https://localhost:{port}",
-                                          ["Broker:CaFile"] = Path.Combine(dir_!,
-                                                                           "ca.pem"),
-                                          ["Broker:AllowHostMismatch"] = allowHostMismatch.ToString(),
-                                          // A rejected certificate is final: it must fail well before this duration.
-                                          ["Broker:MaxRetryDuration"] = "00:01:00",
-                                        });
+    configuration.AddInMemoryCollection(settings);
     var services = new ServiceCollection();
     services.AddLogging();
     new QueueBuilder().Build(services,
@@ -219,4 +268,46 @@ public class BrokerTlsTests
     => Assert.That(await Healthy(await StartServer("not-the-broker.example"),
                                  true),
                    Is.True);
+
+  [Test]
+  public async Task MutualTlsAcceptsAClientCertificateOfTheCa()
+    => Assert.That(await Healthy(await StartServer("localhost",
+                                                   true),
+                                 client: IssueClientCertificate()),
+                   Is.True);
+
+  [Test]
+  public async Task MutualTlsRejectsAClientWithoutCertificate()
+    => Assert.That(await Healthy(await StartServer("localhost",
+                                                   true),
+                                 maxRetryDuration: "00:00:03"),
+                   Is.False);
+
+  [Test]
+  public async Task TheHealthListenerAnswersInCleartextBehindMutualTls()
+  {
+    var healthPort = BrokerIntegrationTests.FreePort();
+    await StartServer("localhost",
+                      true,
+                      healthPort);
+    using var            http     = new HttpClient();
+    HttpResponseMessage? response = null;
+    for (var i = 0; i < 100 && response is null; i++)
+    {
+      try
+      {
+        response = await http.GetAsync($"http://127.0.0.1:{healthPort}/v1/health");
+      }
+      catch (HttpRequestException)
+      {
+        await Task.Delay(50);
+      }
+    }
+
+    Assert.That(response?.StatusCode,
+                Is.EqualTo(HttpStatusCode.OK));
+    Assert.That((await http.GetAsync($"http://127.0.0.1:{healthPort}/v1/partitions/part/stats")).StatusCode,
+                Is.EqualTo(HttpStatusCode.NotFound),
+                "the health listener serves nothing else");
+  }
 }

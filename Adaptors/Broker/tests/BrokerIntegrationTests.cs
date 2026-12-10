@@ -406,7 +406,13 @@ public class BrokerIntegrationTests
                 Is.EqualTo(HealthStatus.Healthy));
 
     await StartServer();
-    // The token of the previous epoch is acknowledged without error.
+    // The token of the previous epoch settles nothing, without error.
+    var client = provider_!.GetRequiredService<BrokerClient>();
+    Assert.That(await client.AckAsync(held.MessageId,
+                                      null,
+                                      TimeSpan.FromSeconds(10)),
+                Is.False,
+                "a token of the previous epoch is ignored");
     held.Status = QueueMessageStatus.Processed;
     await held.DisposeAsync();
 
@@ -439,6 +445,86 @@ public class BrokerIntegrationTests
                 "a held message is renewed, not redelivered");
     held.Status = QueueMessageStatus.Processed;
     await held.DisposeAsync();
+  }
+
+  [Test]
+  public async Task MessagesOfABatchAreRenewedBeforeTheyAreTaken()
+  {
+    // The test server lease is 3 s: the second message waits longer than that behind the first.
+    await push_.PushMessagesAsync([
+                                    Message("first",
+                                            "s1"),
+                                    Message("second",
+                                            "s1"),
+                                  ],
+                                  "part");
+    await using var batch = pull_.PullMessagesAsync("part",
+                                                    2)
+                                 .GetAsyncEnumerator();
+    Assert.That(await batch.MoveNextAsync(),
+                Is.True);
+    var first = batch.Current;
+    await Task.Delay(TimeSpan.FromSeconds(5));
+    Assert.That(await PullAll(1,
+                              1),
+                Is.Empty,
+                "the message not taken yet is renewed, not redelivered");
+    Assert.That(await batch.MoveNextAsync(),
+                Is.True);
+    var second = batch.Current;
+    Assert.That(new[]
+                {
+                  first.TaskId,
+                  second.TaskId,
+                },
+                Is.EquivalentTo(new[]
+                                {
+                                  "first",
+                                  "second",
+                                }));
+    foreach (var h in new[]
+                      {
+                        first,
+                        second,
+                      })
+    {
+      h.Status = QueueMessageStatus.Processed;
+      await h.DisposeAsync();
+    }
+  }
+
+  [Test]
+  public async Task MessagesOfABatchNotTakenGoBack()
+  {
+    await push_.PushMessagesAsync([
+                                    Message("first",
+                                            "s1"),
+                                    Message("second",
+                                            "s1"),
+                                  ],
+                                  "part");
+    IQueueMessageHandler? first = null;
+    await foreach (var h in pull_.PullMessagesAsync("part",
+                                                    2))
+    {
+      first = h;
+      break;
+    }
+
+    // Requeued at once, well before its lease of 3 s.
+    var back = await PullAll(1,
+                             1);
+    Assert.That(back.Select(h => h.TaskId),
+                Is.EquivalentTo(new[]
+                                {
+                                  "first",
+                                  "second",
+                                }.Except([first!.TaskId])));
+    foreach (var h in back.Append(first))
+    {
+      h.Status = QueueMessageStatus.Processed;
+      await h.DisposeAsync();
+    }
   }
 
   [Test]
