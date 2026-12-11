@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use hyper::service::Service as _;
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::time::Instant;
 
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
@@ -25,11 +26,12 @@ use tokio_rustls::TlsAcceptor;
 use crate::actor::Registry;
 use crate::config::Config;
 
-/// Longest a new connection may take to send its first request, TLS handshake included: a
-/// peer that stays silent, or sends a few bytes and stops (the version sniff of the auto
-/// builder and the HTTP/2 preface have no deadline of their own), would otherwise hold a task
-/// and a file descriptor for good, TCP keepalive keeping it alive. Later HTTP/1.1 requests get
-/// the 30 s header timeout of hyper, HTTP/2 connections the PING keepalive.
+/// Longest a new connection may take to send the headers of its first request, TLS handshake
+/// included: a peer that stays silent, or sends a few bytes and stops (the version sniff of the
+/// auto builder and the HTTP/2 preface have no deadline of their own), would otherwise hold a
+/// task and a file descriptor for good, TCP keepalive keeping it alive. A request under way at
+/// the deadline, such as a long poll, is not cut. Later HTTP/1.1 requests get the 30 s header
+/// timeout of hyper, HTTP/2 connections the PING keepalive.
 const HANDSHAKE_TIMEOUT: Duration = if cfg!(test) {
     Duration::from_millis(200)
 } else {
@@ -79,14 +81,23 @@ pub fn runtime_builder(cfg: &Config) -> tokio::runtime::Builder {
     b
 }
 
-/// Serves one connection, closed if no request has started within [`HANDSHAKE_TIMEOUT`].
-async fn serve_io<I>(
+/// Serves one connection, closed if the headers of no request have arrived by `deadline`.
+async fn serve_io<I, S>(
     builder: Arc<Builder<TokioExecutor>>,
     io: I,
-    app: crate::http::App,
+    app: S,
     peer: SocketAddr,
+    deadline: Instant,
 ) where
     I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    S: tower::Service<
+            hyper::Request<hyper::body::Incoming>,
+            Response = axum::response::Response,
+            Error = std::convert::Infallible,
+        > + Clone
+        + Send
+        + 'static,
+    S::Future: Send + 'static,
 {
     let started = Arc::new(AtomicBool::new(false));
     let inner = TowerToHyperService::new(app);
@@ -99,7 +110,7 @@ async fn serve_io<I>(
     tokio::pin!(conn);
     let result = tokio::select! {
         r = conn.as_mut() => r,
-        _ = tokio::time::sleep(HANDSHAKE_TIMEOUT) => {
+        _ = tokio::time::sleep_until(deadline) => {
             if !started.load(Ordering::Relaxed) {
                 tracing::debug!(%peer, "no request within the handshake timeout, closed");
                 return;
@@ -129,7 +140,14 @@ async fn serve_health(
                 continue;
             }
         };
-        tokio::spawn(serve_io(builder.clone(), stream, app.clone(), peer));
+        let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
+        tokio::spawn(serve_io(
+            builder.clone(),
+            stream,
+            app.clone(),
+            peer,
+            deadline,
+        ));
     }
 }
 
@@ -182,16 +200,18 @@ pub async fn serve(
         let app = app.clone();
         let builder = builder.clone();
         let tls = tls.clone();
+        // One deadline for the TLS handshake and the first request together.
+        let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
         tokio::spawn(async move {
             match tls {
                 Some(acceptor) => {
-                    match tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
-                        Ok(Ok(s)) => serve_io(builder, s, app, peer).await,
+                    match tokio::time::timeout_at(deadline, acceptor.accept(stream)).await {
+                        Ok(Ok(s)) => serve_io(builder, s, app, peer, deadline).await,
                         Ok(Err(e)) => tracing::debug!(%peer, error = %e, "TLS handshake failed"),
                         Err(_) => tracing::debug!(%peer, "TLS handshake timed out"),
                     }
                 }
-                None => serve_io(builder, stream, app, peer).await,
+                None => serve_io(builder, stream, app, peer, deadline).await,
             }
         });
     }
@@ -227,6 +247,25 @@ mod tests {
                 Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
             }
         }
+    }
+
+    /// Sends one HTTP/1.1 request on a new connection and returns the whole answer.
+    async fn request(addr: &str, method: &str, path: &str, body: &str) -> String {
+        let mut client = connect(addr).await;
+        client
+            .write_all(
+                format!(
+                    "{method} {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\
+                     Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).await.unwrap();
+        answer
     }
 
     /// Starts a server, sends `prefix` and checks that the server closes the connection.
@@ -272,25 +311,42 @@ mod tests {
             &health,
         ]);
         tokio::spawn(serve(Registry::new(cfg), std::future::pending()));
-        for (path, status) in [
-            ("/v1/health", "200"),
-            ("/metrics", "200"),
-            ("/v1/partitions/p/stats", "404"),
+        // No route of the queue, the direct pull and ack paths included: the listener is in
+        // clear, without the client certificate mutual TLS asks for.
+        for (method, path, status) in [
+            ("GET", "/v1/health", "200"),
+            ("GET", "/metrics", "200"),
+            ("GET", "/v1/partitions/p/stats", "404"),
+            ("POST", "/v1/partitions/p/pull", "404"),
+            ("POST", "/v1/ack", "404"),
         ] {
-            let mut client = connect(&health).await;
-            client
-                .write_all(
-                    format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-                        .as_bytes(),
-                )
-                .await
-                .unwrap();
-            let mut answer = String::new();
-            client.read_to_string(&mut answer).await.unwrap();
+            let answer = request(&health, method, path, "{}").await;
             assert!(
                 answer.starts_with(&format!("HTTP/1.1 {status}")),
-                "{path}: {answer}"
+                "{method} {path}: {answer}"
+            );
+            assert!(
+                answer.to_ascii_lowercase().contains("x-broker-epoch:"),
+                "{method} {path}: {answer}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_long_poll_outlives_the_handshake_timeout() {
+        let listen = free_addr();
+        let cfg = Config::parse_from(["armonik-broker", "--listen", &listen]);
+        tokio::spawn(serve(Registry::new(cfg), std::future::pending()));
+        let wait = HANDSHAKE_TIMEOUT * 5;
+        let started = std::time::Instant::now();
+        let answer = request(
+            &listen,
+            "POST",
+            "/v1/partitions/p/pull",
+            &format!("{{\"wait_ms\":{}}}", wait.as_millis()),
+        )
+        .await;
+        assert!(answer.starts_with("HTTP/1.1 204"), "{answer}");
+        assert!(started.elapsed() >= wait, "answered before its wait");
     }
 }

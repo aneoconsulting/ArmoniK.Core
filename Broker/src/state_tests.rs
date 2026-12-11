@@ -906,6 +906,9 @@ proptest! {
         let lease_ms = cfg.lease_ms;
         cfg.max_in_flight_per_key = limit;
         cfg.max_keys_per_partition = 4;
+        // Short enough for nodes to be freed and their indices reused within a case.
+        cfg.node_forget_ms = 1_000;
+        cfg.max_wait_ms = 20_000;
         let mut s = state_with(cfg);
         let mut now = 0u64;
         // One pull without affinity and two nodes, so that the leases of nodes are exercised.
