@@ -386,11 +386,14 @@ jobs:
       run: |
         tools/retry.sh -w 60 -r 2 -- just tag=$VERSION platform=linux/arm64,linux/amd64,windows/amd64 load=false push=true ${{ matrix.type }}
 
-  scout:
+  scan:
     runs-on: ubuntu-latest
     needs:
       - versionning
       - images
+    # The images are public: no Docker Hub login, and no right on the
+    # repository for the job running trivy.
+    permissions: {}
     strategy:
       fail-fast: false
       matrix:
@@ -406,24 +409,45 @@ jobs:
           - dockerhubaneo/armonik_core_bench_test_client
           - dockerhubaneo/armonik_core_graph_test_worker
           - dockerhubaneo/armonik_core_graph_test_client
+    env:
+      IMAGE: ${{ matrix.image }}:${{ needs.versionning.outputs.version }}
+      TRIVY_DISABLE_TELEMETRY: "true"
+      TRIVY_NO_PROGRESS: "true"
     steps:
-    - name: Login to Docker Hub
-      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+    - name: Checkout
       if: ${{ env.REPOSITORY == github.repository }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
-        username: ${{ secrets.DOCKER_HUB_LOGIN }}
-        password: ${{ secrets.DOCKER_HUB_TOKEN }}
+        repository: ${{ env.REPOSITORY }}
+        ref: ${{ env.REFERENCE }}
+        persist-credentials: false
+
+    - name: Install trivy
+      if: ${{ env.REPOSITORY == github.repository }}
+      uses: taiki-e/install-action@019e22100565643c6890fe3f00da0b63017c1672 # v2
+      with:
+        tool: trivy
+
+    - name: Use GCR cache
+      if: ${{ env.REPOSITORY == github.repository }}
+      run: |
+        cat <<EOF | sudo tee /etc/docker/daemon.json
+        {
+          "registry-mirrors": ["https://mirror.gcr.io"]
+        }
+        EOF
+        sudo systemctl restart docker
+
     - name: Analyze for critical and high CVEs
-      uses: docker/scout-action@4bbf17a9da65a7b5497361bb407e88cc9548f69c # v1
       if: ${{ env.REPOSITORY == github.repository }}
-      with:
-        command: cves
-        image: "${{ matrix.image }}:${{ needs.versionning.outputs.version }}"
-        sarif-file: sarif.output.json
-        summary: true
-    - name: print sarif file
-      if: ${{ env.REPOSITORY == github.repository }}
-      run: cat sarif.output.json
+      run: |
+        tools/retry.sh -w 60 -r 2 -- docker pull --platform linux/amd64 "$IMAGE"
+        {
+          echo "### $IMAGE"
+          echo '```'
+          trivy image --image-src docker --severity HIGH,CRITICAL "$IMAGE"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
 
   testStreamDC:
     needs:
@@ -2085,7 +2109,7 @@ jobs:
       - testConnectivity
       - testWindowsDocker
       - testStandalone
-      - scout
+      - scan
     runs-on: ubuntu-latest
     steps:
       - name: Echo OK
