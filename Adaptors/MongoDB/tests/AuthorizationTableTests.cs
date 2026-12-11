@@ -16,9 +16,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 using System;
-using System.Diagnostics;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 
 using ArmoniK.Core.Adapters.MongoDB.Common;
@@ -32,7 +30,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using MongoDB.Bson;
-using MongoDB.Driver;
 
 using NUnit.Framework;
 
@@ -54,131 +51,6 @@ public class AuthorizationTableTests : AuthorizationTableTestBase
     AuthorizationTable = tableProvider_.GetServiceProvider()
                                        .GetRequiredService<IAuthorizationTable>();
     RunTests = true;
-  }
-
-  private AuthorizationTable Table(TimeSpan lockDuration)
-  {
-    var services = tableProvider_!.GetServiceProvider();
-    return new AuthorizationTable(services.GetRequiredService<MongoCollectionProvider<GrantData, GrantDataModelMapping>>(),
-                                  services.GetRequiredService<MongoCollectionProvider<PermissionSetData, PermissionSetDataModelMapping>>(),
-                                  services.GetRequiredService<MongoCollectionProvider<PermissionSetVersionData, PermissionSetVersionDataModelMapping>>(),
-                                  services.GetRequiredService<MongoCollectionProvider<AuthorizationStateData, AuthorizationStateDataModelMapping>>(),
-                                  services.GetRequiredService<ActivitySource>(),
-                                  NullLogger<AuthorizationTable>.Instance)
-           {
-             LockDuration = lockDuration,
-           };
-  }
-
-  [Test]
-  public async Task ALeaseIsRenewedWhileTheLockIsHeld()
-  {
-    var table = Table(TimeSpan.FromSeconds(1.5));
-    await table.Init(CancellationToken.None)
-               .ConfigureAwait(false);
-
-    var first = await table.LockAsync()
-                           .ConfigureAwait(false);
-    var second = table.LockAsync();
-
-    await Task.Delay(TimeSpan.FromSeconds(4))
-              .ConfigureAwait(false);
-    Assert.That(second.IsCompleted,
-                Is.False);
-    Assert.That(first.Lost.IsCancellationRequested,
-                Is.False);
-
-    await first.DisposeAsync()
-               .ConfigureAwait(false);
-    await (await second.WaitAsync(TimeSpan.FromSeconds(10))
-                       .ConfigureAwait(false)).DisposeAsync()
-                                              .ConfigureAwait(false);
-  }
-
-  [Test]
-  public async Task ALeaseTakenOverIsReportedLost()
-  {
-    var table = Table(TimeSpan.FromSeconds(1.5));
-    await table.Init(CancellationToken.None)
-               .ConfigureAwait(false);
-
-    await using var held = await table.LockAsync()
-                                      .ConfigureAwait(false);
-    await tableProvider_!.GetServiceProvider()
-                         .GetRequiredService<MongoCollectionProvider<AuthorizationStateData, AuthorizationStateDataModelMapping>>()
-                         .Get()
-                         .UpdateOneAsync(data => data.Id == "lock",
-                                         Builders<AuthorizationStateData>.Update.Set(data => data.Owner,
-                                                                                     "another replica"))
-                         .ConfigureAwait(false);
-
-    Assert.That(() => held.Lost.IsCancellationRequested,
-                Is.True.After(5000,
-                              50));
-  }
-
-  [Test]
-  public async Task ALeaseThatCannotBeRenewedIsReportedLostBeforeItEnds()
-  {
-    var table = Table(TimeSpan.FromSeconds(6));
-    await table.Init(CancellationToken.None)
-               .ConfigureAwait(false);
-    var state = tableProvider_!.GetServiceProvider()
-                               .GetRequiredService<MongoCollectionProvider<AuthorizationStateData, AuthorizationStateDataModelMapping>>()
-                               .Get();
-
-    await using var held = await table.LockAsync()
-                                      .ConfigureAwait(false);
-    // Every renewal is refused, while no other replica takes the lock
-    await state.Database.RunCommandAsync<BsonDocument>(new BsonDocument
-                                                       {
-                                                         {
-                                                           "collMod", state.CollectionNamespace.CollectionName
-                                                         },
-                                                         {
-                                                           "validator", new BsonDocument("Owner",
-                                                                                         "nobody")
-                                                         },
-                                                       })
-               .ConfigureAwait(false);
-    try
-    {
-      Assert.That(() => held.Lost.IsCancellationRequested,
-                  Is.True.After(10000,
-                                20));
-
-      // Reported lost while the lease still holds on the server, so that no write starts once another replica can take
-      // the lock over
-      Assert.That(await state.CountDocumentsAsync(new BsonDocument
-                                                  {
-                                                    {
-                                                      "_id", "lock"
-                                                    },
-                                                    {
-                                                      "$expr", new BsonDocument("$gt",
-                                                                                new BsonArray
-                                                                                {
-                                                                                  "$" + nameof(AuthorizationStateData.ExpiresAt),
-                                                                                  "$$NOW",
-                                                                                })
-                                                    },
-                                                  })
-                             .ConfigureAwait(false),
-                  Is.EqualTo(1));
-    }
-    finally
-    {
-      await state.Database.RunCommandAsync<BsonDocument>(new BsonDocument
-                                                         {
-                                                           {
-                                                             "collMod", state.CollectionNamespace.CollectionName
-                                                           },
-                                                           {
-                                                             "validator", new BsonDocument()
-                                                           },
-                                                         })
-                 .ConfigureAwait(false);
-    }
   }
 
   [Test]

@@ -90,59 +90,44 @@ public record PermissionSetData(string              Name,
 }
 
 /// <summary>
-///   Generation of the stored grants and permission sets: how many changes began, and the last that ended
+///   A change of the stored grants and permission sets, written in this order so that a change read partly written
+///   allows nothing that neither the grants before it nor those after it allow: grants deleted first, then permission
+///   sets, then grants created
 /// </summary>
-/// <param name="Begun">Generation of the last change that began, 0 when none did</param>
-/// <param name="Ended">Generation of the last change that ended</param>
-public readonly record struct AuthorizationGeneration(long Begun,
-                                                      long Ended)
+/// <param name="Revision">Revision of the configuration the change comes from</param>
+/// <param name="GrantDeletions">Identifiers of the grants to delete, including the grants changed</param>
+/// <param name="SetChanges">New versions of permission sets, which become their current versions</param>
+/// <param name="SetDeletions">Names of the permission sets whose current version is deleted</param>
+/// <param name="GrantCreations">Grants to write, including the grants changed</param>
+public record AuthorizationChange(int                              Revision,
+                                  IReadOnlyList<string>            GrantDeletions,
+                                  IReadOnlyList<PermissionSetData> SetChanges,
+                                  IReadOnlyList<string>            SetDeletions,
+                                  IReadOnlyList<GrantData>         GrantCreations)
 {
-  /// <summary>Whether no change is under way, or left unfinished by a writer that failed</summary>
-  public bool Stable
-    => Begun == Ended;
+  /// <summary>Whether the change writes no grant and no permission set</summary>
+  public bool IsEmpty
+    => GrantDeletions.Count == 0 && SetChanges.Count == 0 && SetDeletions.Count == 0 && GrantCreations.Count == 0;
 }
 
 /// <summary>
-///   Lock serializing changes to grants and permission sets across replicas, released when disposed
+///   The stored grants and permission sets, with the generation read before them
 /// </summary>
-public interface IAuthorizationLock : IAsyncDisposable
-{
-  /// <summary>
-  ///   Cancelled when the lock is lost before it is released, such as a lease taken over by another replica: its holder
-  ///   must stop writing
-  /// </summary>
-  CancellationToken Lost { get; }
-
-  /// <summary>
-  ///   The table to read and write through while the lock is held, null for the table that gave the lock. A store whose
-  ///   lock is a transaction gives a table writing in it: its writes are kept only when <see cref="CommitAsync" /> is called
-  ///   while the lock is still held, and are discarded otherwise
-  /// </summary>
-  IAuthorizationTable? Table
-    => null;
-
-  /// <summary>
-  ///   Whether a change that fails under the lock leaves nothing written, so that it needs no change begun again
-  /// </summary>
-  bool Atomic
-    => false;
-
-  /// <summary>
-  ///   Keep what was written through <see cref="Table" />
-  /// </summary>
-  /// <exception cref="Exception">The lock was lost meanwhile: nothing written through <see cref="Table" /> is kept</exception>
-  Task CommitAsync(CancellationToken cancellationToken = default)
-    => Task.CompletedTask;
-}
+/// <param name="Generation">Generation of the grants and permission sets, read before them</param>
+/// <param name="PermissionSets">The current version of every permission set</param>
+/// <param name="Grants">Every grant</param>
+public record AuthorizationSnapshot(long                             Generation,
+                                    IReadOnlyList<PermissionSetData> PermissionSets,
+                                    IReadOnlyList<GrantData>         Grants);
 
 /// <summary>
 ///   Storage of the grants and permission sets of the access model
 /// </summary>
 /// <remarks>
-///   A change writes several grants and sets one at a time, and is read whole or not at all: under the lock, a writer
-///   begins it with <see cref="BeginChangeAsync" />, writes, then ends it with <see cref="EndChangeAsync" />. A reader
-///   keeps what it read only when the generation was stable and did not move meanwhile. A writer that fails leaves
-///   the change unended, so that what it wrote is not read before another change completes it.
+///   Grants and permission sets are only written by <see cref="ApplyAsync" />, which moves the generation once the change
+///   is written. A store with transactions writes a change whole or not at all; another may leave a change partly
+///   written when it fails, until a later change completes it, and a reader may read it partly written: the order of
+///   the writes of <see cref="AuthorizationChange" /> bounds what such a read gives.
 /// </remarks>
 public interface IAuthorizationTable : IInitializable
 {
@@ -152,24 +137,6 @@ public interface IAuthorizationTable : IInitializable
   /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
   /// <returns>The grants</returns>
   IAsyncEnumerable<GrantData> ListGrantsAsync(CancellationToken cancellationToken = default);
-
-  /// <summary>
-  ///   Store a new grant
-  /// </summary>
-  /// <param name="grant">The grant</param>
-  /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
-  /// <exception cref="GrantAlreadyExistsException">A grant with the same identifier exists</exception>
-  Task CreateGrantAsync(GrantData         grant,
-                        CancellationToken cancellationToken = default);
-
-  /// <summary>
-  ///   Delete a grant
-  /// </summary>
-  /// <param name="grantId">Identifier of the grant</param>
-  /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
-  /// <returns>Whether the grant existed</returns>
-  Task<bool> DeleteGrantAsync(string            grantId,
-                              CancellationToken cancellationToken = default);
 
   /// <summary>
   ///   The current version of every stored permission set
@@ -199,24 +166,6 @@ public interface IAuthorizationTable : IInitializable
                                                CancellationToken cancellationToken = default);
 
   /// <summary>
-  ///   Store a new version of a permission set, which becomes its current version. Past versions are kept
-  /// </summary>
-  /// <param name="permissionSet">The new version</param>
-  /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
-  /// <exception cref="PermissionSetVersionAlreadyExistsException">This version is already stored with other permissions</exception>
-  Task SetPermissionSetAsync(PermissionSetData permissionSet,
-                             CancellationToken cancellationToken = default);
-
-  /// <summary>
-  ///   Delete the current version of a permission set. Past versions are kept
-  /// </summary>
-  /// <param name="name">Name of the set</param>
-  /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
-  /// <returns>Whether the set existed</returns>
-  Task<bool> DeletePermissionSetAsync(string            name,
-                                      CancellationToken cancellationToken = default);
-
-  /// <summary>
   ///   Revision of the configuration the stored grants come from, 0 when none was stored
   /// </summary>
   /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
@@ -224,39 +173,32 @@ public interface IAuthorizationTable : IInitializable
   Task<int> GetConfigRevisionAsync(CancellationToken cancellationToken = default);
 
   /// <summary>
-  ///   Store the revision of the configuration the stored grants come from, never lowering the stored one
+  ///   The generation of the grants and permission sets, moved by every change once it is written
   /// </summary>
-  /// <param name="revision">The revision</param>
   /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
-  Task SetConfigRevisionAsync(int               revision,
-                              CancellationToken cancellationToken = default);
+  /// <returns>The generation, 0 when nothing was ever changed</returns>
+  Task<long> GetGenerationAsync(CancellationToken cancellationToken = default);
 
   /// <summary>
-  ///   Acquire the lock serializing changes to grants and permission sets across replicas
+  ///   The grants and permission sets, with the generation read before them: when a change is written meanwhile, the
+  ///   generation it moves differs from the one returned
   /// </summary>
   /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
-  /// <returns>The lock, released when disposed</returns>
-  Task<IAuthorizationLock> LockAsync(CancellationToken cancellationToken = default);
+  /// <returns>The grants and permission sets</returns>
+  Task<AuthorizationSnapshot> ReadAsync(CancellationToken cancellationToken = default);
 
   /// <summary>
-  ///   The generation of the grants and permission sets
+  ///   Write a change, unless the stored revision is later than its own. Written again, a change has no further effect:
+  ///   a grant deleted or a set deleted that is absent is skipped, a grant created replaces the stored one, and a
+  ///   version of a set already stored with the same permissions is kept
   /// </summary>
+  /// <param name="change">The change</param>
   /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
-  /// <returns>The generation</returns>
-  Task<AuthorizationGeneration> GetGenerationAsync(CancellationToken cancellationToken = default);
-
-  /// <summary>
-  ///   Begin a change, under the lock
-  /// </summary>
-  /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
-  /// <returns>The generation of the change</returns>
-  Task<long> BeginChangeAsync(CancellationToken cancellationToken = default);
-
-  /// <summary>
-  ///   End a change, unless another began since
-  /// </summary>
-  /// <param name="generation">Generation of the change</param>
-  /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
-  Task EndChangeAsync(long              generation,
-                      CancellationToken cancellationToken = default);
+  /// <returns>The generation once the change is written, null when the stored revision is later than its own</returns>
+  /// <exception cref="PermissionSetVersionAlreadyExistsException">
+  ///   A version of a set is already stored with other
+  ///   permissions
+  /// </exception>
+  Task<long?> ApplyAsync(AuthorizationChange change,
+                         CancellationToken   cancellationToken = default);
 }

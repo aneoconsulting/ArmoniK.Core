@@ -15,9 +15,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -31,20 +31,21 @@ using ArmoniK.Core.Utils;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 
-using MongoDB.Bson;
 using MongoDB.Driver;
 
 namespace ArmoniK.Core.Adapters.MongoDB;
 
 /// <inheritdoc />
+/// <remarks>
+///   Changes are written without transactions, which a standalone server does not support: each write is idempotent, so
+///   that a change left partly written is completed by writing it again, and a change stops between its steps once a
+///   later revision was stored. Two changes of different revisions written at the same time may still mix, until the
+///   later one is written again
+/// </remarks>
 public class AuthorizationTable : IAuthorizationTable
 {
   private const string RevisionId   = "revision";
-  private const string LockId       = "lock";
   private const string GenerationId = "generation";
-
-  // Delay between two attempts to take the lock while another replica holds it
-  private static readonly TimeSpan LockRetryDelay = TimeSpan.FromMilliseconds(100);
 
   private readonly ActivitySource                                                                          activitySource_;
   private readonly MongoCollectionProvider<GrantData, GrantDataModelMapping>                               grants_;
@@ -71,11 +72,6 @@ public class AuthorizationTable : IAuthorizationTable
     state_          = state;
     activitySource_ = activitySource;
   }
-
-  /// <summary>
-  ///   Duration of the lease of the lock, renewed every third of it while the lock is held
-  /// </summary>
-  public TimeSpan LockDuration { get; init; } = TimeSpan.FromMinutes(1);
 
   /// <inheritdoc />
   public async Task<HealthCheckResult> Check(HealthCheckTag tag)
@@ -120,37 +116,6 @@ public class AuthorizationTable : IAuthorizationTable
                   .FindAsync(FilterDefinition<GrantData>.Empty,
                              cancellationToken: cancellationToken)
                   .ToAsyncEnumerable(cancellationToken);
-  }
-
-  /// <inheritdoc />
-  public async Task CreateGrantAsync(GrantData         grant,
-                                     CancellationToken cancellationToken = default)
-  {
-    using var activity = activitySource_.StartActivity();
-    try
-    {
-      await grants_.Get()
-                   .InsertOneAsync(grant,
-                                   cancellationToken: cancellationToken)
-                   .ConfigureAwait(false);
-    }
-    catch (MongoWriteException e) when (e.WriteError.Category == ServerErrorCategory.DuplicateKey)
-    {
-      throw new GrantAlreadyExistsException($"Grant '{grant.GrantId}' already exists",
-                                            e);
-    }
-  }
-
-  /// <inheritdoc />
-  public async Task<bool> DeleteGrantAsync(string            grantId,
-                                           CancellationToken cancellationToken = default)
-  {
-    using var activity = activitySource_.StartActivity();
-    var result = await grants_.Get()
-                              .DeleteOneAsync(grant => grant.GrantId == grantId,
-                                              cancellationToken)
-                              .ConfigureAwait(false);
-    return result.DeletedCount > 0;
   }
 
   /// <inheritdoc />
@@ -199,10 +164,178 @@ public class AuthorizationTable : IAuthorizationTable
   }
 
   /// <inheritdoc />
-  public async Task SetPermissionSetAsync(PermissionSetData permissionSet,
-                                          CancellationToken cancellationToken = default)
+  public async Task<int> GetConfigRevisionAsync(CancellationToken cancellationToken = default)
   {
     using var activity = activitySource_.StartActivity();
+    var state = await state_.Get()
+                            .Find(data => data.Id == RevisionId)
+                            .FirstOrDefaultAsync(cancellationToken)
+                            .ConfigureAwait(false);
+    return state?.Revision ?? 0;
+  }
+
+  /// <inheritdoc />
+  public async Task<long> GetGenerationAsync(CancellationToken cancellationToken = default)
+  {
+    using var activity = activitySource_.StartActivity();
+    var state = await state_.Get()
+                            .Find(data => data.Id == GenerationId)
+                            .FirstOrDefaultAsync(cancellationToken)
+                            .ConfigureAwait(false);
+    return state?.Generation ?? 0;
+  }
+
+  /// <inheritdoc />
+  public async Task<AuthorizationSnapshot> ReadAsync(CancellationToken cancellationToken = default)
+  {
+    // Read first: a change written while the grants are read moves it once written, so that they are read again
+    var generation = await GetGenerationAsync(cancellationToken)
+                       .ConfigureAwait(false);
+    var sets = await ListPermissionSetsAsync(cancellationToken)
+                     .ToListAsync(cancellationToken)
+                     .ConfigureAwait(false);
+    var grants = await ListGrantsAsync(cancellationToken)
+                       .ToListAsync(cancellationToken)
+                       .ConfigureAwait(false);
+    return new AuthorizationSnapshot(generation,
+                                     sets,
+                                     grants);
+  }
+
+  /// <inheritdoc />
+  public async Task<long?> ApplyAsync(AuthorizationChange change,
+                                      CancellationToken   cancellationToken = default)
+  {
+    using var activity = activitySource_.StartActivity();
+
+    if (!await ClaimAsync(change.Revision,
+                          cancellationToken)
+           .ConfigureAwait(false))
+    {
+      return null;
+    }
+
+    if (change.GrantDeletions.Count != 0)
+    {
+      await grants_.Get()
+                   .DeleteManyAsync(Builders<GrantData>.Filter.In(grant => grant.GrantId,
+                                                                  change.GrantDeletions),
+                                    cancellationToken)
+                   .ConfigureAwait(false);
+    }
+
+    // Stopped between its steps once a later revision is stored, so that it mixes less with the later change
+    if (await LaterRevisionAsync(change.Revision,
+                                 cancellationToken)
+          .ConfigureAwait(false))
+    {
+      return null;
+    }
+
+    foreach (var set in change.SetChanges)
+    {
+      await SetPermissionSetAsync(set,
+                                  cancellationToken)
+        .ConfigureAwait(false);
+    }
+
+    if (change.SetDeletions.Count != 0)
+    {
+      await sets_.Get()
+                 .DeleteManyAsync(Builders<PermissionSetData>.Filter.In(set => set.Name,
+                                                                        change.SetDeletions),
+                                  cancellationToken)
+                 .ConfigureAwait(false);
+    }
+
+    if (await LaterRevisionAsync(change.Revision,
+                                 cancellationToken)
+          .ConfigureAwait(false))
+    {
+      return null;
+    }
+
+    if (change.GrantCreations.Count != 0)
+    {
+      await grants_.Get()
+                   .BulkWriteAsync(change.GrantCreations.Select(grant => new ReplaceOneModel<GrantData>(Builders<GrantData>.Filter.Eq(data => data.GrantId,
+                                                                                                                                      grant.GrantId),
+                                                                                                        grant)
+                                                                         {
+                                                                           IsUpsert = true,
+                                                                         }),
+                                   cancellationToken: cancellationToken)
+                   .ConfigureAwait(false);
+    }
+
+    var state = await state_.Get()
+                            .FindOneAndUpdateAsync(data => data.Id == GenerationId,
+                                                   Builders<AuthorizationStateData>.Update.Inc(data => data.Generation,
+                                                                                               1L),
+                                                   new FindOneAndUpdateOptions<AuthorizationStateData>
+                                                   {
+                                                     IsUpsert       = true,
+                                                     ReturnDocument = ReturnDocument.After,
+                                                   },
+                                                   cancellationToken)
+                            .ConfigureAwait(false);
+    return state.Generation;
+  }
+
+  // Store the revision of the change, unless a later one is stored
+  private async Task<bool> ClaimAsync(int               revision,
+                                      CancellationToken cancellationToken)
+  {
+    while (true)
+    {
+      try
+      {
+        await state_.Get()
+                    .UpdateOneAsync(Builders<AuthorizationStateData>.Filter.Eq(data => data.Id,
+                                                                               RevisionId) & Builders<AuthorizationStateData>.Filter.Lte(data => data.Revision,
+                                                                                                                                         revision),
+                                    Builders<AuthorizationStateData>.Update.Set(data => data.Revision,
+                                                                                revision),
+                                    new UpdateOptions
+                                    {
+                                      IsUpsert = true,
+                                    },
+                                    cancellationToken)
+                    .ConfigureAwait(false);
+        return true;
+      }
+      catch (MongoWriteException e) when (e.WriteError.Category == ServerErrorCategory.DuplicateKey)
+      {
+        // The document exists with a later revision, or was created meanwhile by another replica: read again to tell
+        if (await LaterRevisionAsync(revision,
+                                     cancellationToken)
+              .ConfigureAwait(false))
+        {
+          return false;
+        }
+      }
+    }
+  }
+
+  private async Task<bool> LaterRevisionAsync(int               revision,
+                                              CancellationToken cancellationToken)
+  {
+    var stored = await GetConfigRevisionAsync(cancellationToken)
+                   .ConfigureAwait(false);
+    if (stored <= revision)
+    {
+      return false;
+    }
+
+    logger_.LogWarning("The change of revision {Revision} is stopped: revision {Stored} is stored",
+                       revision,
+                       stored);
+    return true;
+  }
+
+  private async Task SetPermissionSetAsync(PermissionSetData permissionSet,
+                                           CancellationToken cancellationToken)
+  {
     var id = VersionId(permissionSet.Name,
                        permissionSet.Version);
     try
@@ -241,299 +374,7 @@ public class AuthorizationTable : IAuthorizationTable
                .ConfigureAwait(false);
   }
 
-  /// <inheritdoc />
-  public async Task<bool> DeletePermissionSetAsync(string            name,
-                                                   CancellationToken cancellationToken = default)
-  {
-    using var activity = activitySource_.StartActivity();
-    var result = await sets_.Get()
-                            .DeleteOneAsync(data => data.Name == name,
-                                            cancellationToken)
-                            .ConfigureAwait(false);
-    return result.DeletedCount > 0;
-  }
-
-  /// <inheritdoc />
-  public async Task<int> GetConfigRevisionAsync(CancellationToken cancellationToken = default)
-  {
-    using var activity = activitySource_.StartActivity();
-    var state = await state_.Get()
-                            .Find(data => data.Id == RevisionId)
-                            .FirstOrDefaultAsync(cancellationToken)
-                            .ConfigureAwait(false);
-    return state?.Revision ?? 0;
-  }
-
-  /// <inheritdoc />
-  public async Task SetConfigRevisionAsync(int               revision,
-                                           CancellationToken cancellationToken = default)
-  {
-    using var activity = activitySource_.StartActivity();
-    await state_.Get()
-                .UpdateOneAsync(data => data.Id == RevisionId,
-                                Builders<AuthorizationStateData>.Update.Max(data => data.Revision,
-                                                                            revision),
-                                new UpdateOptions
-                                {
-                                  IsUpsert = true,
-                                },
-                                cancellationToken)
-                .ConfigureAwait(false);
-  }
-
-  /// <inheritdoc />
-  public async Task<IAuthorizationLock> LockAsync(CancellationToken cancellationToken = default)
-  {
-    using var activity   = activitySource_.StartActivity();
-    var       collection = state_.Get();
-    var owner = Guid.NewGuid()
-                    .ToString();
-
-    // Taken when expired by the clock of the server, so that the clocks of the replicas do not matter
-    var expired = new BsonDocument
-                  {
-                    {
-                      "_id", LockId
-                    },
-                    {
-                      "$expr", new BsonDocument("$lt",
-                                                new BsonArray
-                                                {
-                                                  "$" + nameof(AuthorizationStateData.ExpiresAt),
-                                                  "$$NOW",
-                                                })
-                    },
-                  };
-
-    while (true)
-    {
-      // Created expired when absent, then taken: an upsert cannot be conditioned on the clock of the server
-      try
-      {
-        await collection.UpdateOneAsync(data => data.Id == LockId,
-                                        Builders<AuthorizationStateData>.Update.SetOnInsert(data => data.ExpiresAt,
-                                                                                            DateTime.UnixEpoch),
-                                        new UpdateOptions
-                                        {
-                                          IsUpsert = true,
-                                        },
-                                        cancellationToken)
-                        .ConfigureAwait(false);
-      }
-      catch (MongoWriteException e) when (e.WriteError.Category == ServerErrorCategory.DuplicateKey)
-      {
-        // Created at the same time by another replica
-      }
-
-      // The lease starts on the server after it was asked for: its end is reckoned from here
-      var asked = Stopwatch.GetTimestamp();
-      var taken = await collection.UpdateOneAsync(expired,
-                                                  Lease.Hold(owner,
-                                                             LockDuration),
-                                                  cancellationToken: cancellationToken)
-                                  .ConfigureAwait(false);
-      if (taken.MatchedCount == 1)
-      {
-        return new Lease(collection,
-                         owner,
-                         LockDuration,
-                         asked,
-                         logger_);
-      }
-
-      await Task.Delay(LockRetryDelay,
-                       cancellationToken)
-                .ConfigureAwait(false);
-    }
-  }
-
-  /// <inheritdoc />
-  public async Task<AuthorizationGeneration> GetGenerationAsync(CancellationToken cancellationToken = default)
-  {
-    using var activity = activitySource_.StartActivity();
-    var state = await state_.Get()
-                            .Find(data => data.Id == GenerationId)
-                            .FirstOrDefaultAsync(cancellationToken)
-                            .ConfigureAwait(false);
-    return state is null
-             ? default
-             : new AuthorizationGeneration(state.Begun,
-                                           state.Ended);
-  }
-
-  /// <inheritdoc />
-  public async Task<long> BeginChangeAsync(CancellationToken cancellationToken = default)
-  {
-    using var activity = activitySource_.StartActivity();
-    var state = await state_.Get()
-                            .FindOneAndUpdateAsync<AuthorizationStateData>(data => data.Id == GenerationId,
-                                                                           Builders<AuthorizationStateData>.Update.Inc(data => data.Begun,
-                                                                                                                       1L),
-                                                                           new FindOneAndUpdateOptions<AuthorizationStateData>
-                                                                           {
-                                                                             IsUpsert       = true,
-                                                                             ReturnDocument = ReturnDocument.After,
-                                                                           },
-                                                                           cancellationToken)
-                            .ConfigureAwait(false);
-    return state.Begun;
-  }
-
-  /// <inheritdoc />
-  public async Task EndChangeAsync(long              generation,
-                                   CancellationToken cancellationToken = default)
-  {
-    using var activity = activitySource_.StartActivity();
-    await state_.Get()
-                .UpdateOneAsync(data => data.Id == GenerationId && data.Begun == generation,
-                                Builders<AuthorizationStateData>.Update.Set(data => data.Ended,
-                                                                            generation),
-                                cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
-  }
-
   private static string VersionId(string name,
                                   int    version)
     => $"{name}@{version}";
-
-  /// <summary>
-  ///   Lease of the lock, renewed while it is held, and reported lost when another replica took it over or when it was not
-  ///   renewed a third of the lease before it can expire
-  /// </summary>
-  private sealed class Lease : IAuthorizationLock
-  {
-    private readonly IMongoCollection<AuthorizationStateData> collection_;
-    private readonly TimeSpan                                 duration_;
-    private readonly ILogger                                  logger_;
-    private readonly CancellationTokenSource                  lost_ = new();
-    private readonly string                                   owner_;
-    private readonly Task                                     renewal_;
-    private readonly CancellationTokenSource                  stop_ = new();
-
-    public Lease(IMongoCollection<AuthorizationStateData> collection,
-                 string                                   owner,
-                 TimeSpan                                 duration,
-                 long                                     asked,
-                 ILogger                                  logger)
-    {
-      collection_ = collection;
-      owner_      = owner;
-      duration_   = duration;
-      logger_     = logger;
-      Extend(asked);
-      renewal_ = Task.Run(RenewAsync);
-    }
-
-    public CancellationToken Lost
-      => lost_.Token;
-
-    public async ValueTask DisposeAsync()
-    {
-      await stop_.CancelAsync()
-                 .ConfigureAwait(false);
-      await renewal_.ConfigureAwait(false);
-      try
-      {
-        await collection_.DeleteOneAsync(data => data.Id == LockId && data.Owner == owner_)
-                         .ConfigureAwait(false);
-      }
-      catch (Exception e)
-      {
-        // The lease expires anyway: the work done under it is not failed for that
-        logger_.LogWarning(e,
-                           "The authorization lock could not be released, it is released when its lease expires");
-      }
-      finally
-      {
-        stop_.Dispose();
-        lost_.Dispose();
-      }
-    }
-
-    /// <summary>The update giving the lock to its owner until the clock of the server reaches the end of the lease</summary>
-    public static global::MongoDB.Driver.UpdateDefinition<AuthorizationStateData> Hold(string   owner,
-                                                                                       TimeSpan duration)
-      => Builders<AuthorizationStateData>.Update.Pipeline(new BsonDocumentStagePipelineDefinition<AuthorizationStateData, AuthorizationStateData>([
-        new
-          BsonDocument("$set",
-                       new
-                       BsonDocument
-                       {
-                         {
-                           nameof
-                           (AuthorizationStateData
-                              .Owner),
-                           owner
-                         },
-                         {
-                           nameof
-                           (AuthorizationStateData
-                              .ExpiresAt),
-                           new
-                             BsonDocument("$add",
-                                          new
-                                          BsonArray
-                                          {
-                                            "$$NOW",
-                                            (long)
-                                            duration
-                                              .TotalMilliseconds,
-                                          })
-                         },
-                       }),
-      ]));
-
-    // Reported lost a third of the lease before it can end on the server, reckoned from when it was asked for: a write
-    // started before is given that third to land, before another replica can take the lock over
-    private void Extend(long asked)
-    {
-      var left = duration_ * 2 / 3 - Stopwatch.GetElapsedTime(asked);
-      if (left <= TimeSpan.Zero)
-      {
-        lost_.Cancel();
-      }
-      else
-      {
-        lost_.CancelAfter(left);
-      }
-    }
-
-    private async Task RenewAsync()
-    {
-      while (!stop_.IsCancellationRequested && !lost_.IsCancellationRequested)
-      {
-        try
-        {
-          await Task.Delay(duration_ / 3,
-                           stop_.Token)
-                    .ConfigureAwait(false);
-          var asked = Stopwatch.GetTimestamp();
-          var result = await collection_.UpdateOneAsync(data => data.Id == LockId && data.Owner == owner_,
-                                                        Hold(owner_,
-                                                             duration_),
-                                                        cancellationToken: stop_.Token)
-                                        .ConfigureAwait(false);
-          if (result.MatchedCount == 0)
-          {
-            // Taken over by another replica
-            await lost_.CancelAsync()
-                       .ConfigureAwait(false);
-            return;
-          }
-
-          Extend(asked);
-        }
-        catch (OperationCanceledException) when (stop_.IsCancellationRequested)
-        {
-          return;
-        }
-        catch (Exception e)
-        {
-          // Tried again until the lease is reported lost by its deadline
-          logger_.LogWarning(e,
-                             "The lease of the authorization lock could not be renewed");
-        }
-      }
-    }
-  }
 }

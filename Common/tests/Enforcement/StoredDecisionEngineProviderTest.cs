@@ -74,7 +74,7 @@ public class StoredDecisionEngineProviderTest
     generationReads_    = 0;
     fail_               = false;
     hold_               = null;
-    generation_         = default;
+    generation_         = 0;
     changeWhileReading_ = false;
     lifetime_           = new ApplicationLifetime(NullLogger<ApplicationLifetime>.Instance);
     // A single error is allowed: a second one marks the control plane as failed
@@ -93,16 +93,8 @@ public class StoredDecisionEngineProviderTest
                      Interlocked.Increment(ref generationReads_);
                      return Task.FromResult(generation_);
                    });
-    table_.Setup(table => table.ListPermissionSetsAsync(It.IsAny<CancellationToken>()))
-          .Returns(() => sets_.ToList()
-                              .ToAsyncEnumerable());
-    table_.Setup(table => table.ListGrantsAsync(It.IsAny<CancellationToken>()))
-          .Returns((CancellationToken cancellationToken) =>
-                   {
-                     Interlocked.Increment(ref reads_);
-                     return Read(hold_?.Task,
-                                 cancellationToken);
-                   });
+    table_.Setup(table => table.ReadAsync(It.IsAny<CancellationToken>()))
+          .Returns((CancellationToken cancellationToken) => ReadAsync(cancellationToken));
   }
 
   [TearDown]
@@ -121,7 +113,7 @@ public class StoredDecisionEngineProviderTest
   private readonly List<PermissionSetData>   sets_   = new();
   private          bool                      changeWhileReading_;
   private          bool                      fail_;
-  private          AuthorizationGeneration   generation_;
+  private          long                      generation_;
   private          int                       generationReads_;
   private          TaskCompletionSource?     hold_;
   private          ILoggerFactory            auditLogs_        = null!;
@@ -146,16 +138,33 @@ public class StoredDecisionEngineProviderTest
       throw new InvalidOperationException("storage is down");
     }
 
-    if (changeWhileReading_)
-    {
-      generation_ = new AuthorizationGeneration(generation_.Begun + 1,
-                                                generation_.Begun + 1);
-    }
-
     foreach (var grant in grants_.ToList())
     {
       yield return grant;
     }
+  }
+
+  // As a store reads: the generation first, then the sets and the grants
+  private async Task<AuthorizationSnapshot> ReadAsync(CancellationToken cancellationToken)
+  {
+    Interlocked.Increment(ref reads_);
+    var generation = generation_;
+    var sets       = sets_.ToList();
+    var grants = await Read(hold_?.Task,
+                            cancellationToken)
+                       .ToListAsync(cancellationToken)
+                       .ConfigureAwait(false);
+
+    // Written once the grants were read, before the read returns
+    if (changeWhileReading_)
+    {
+      changeWhileReading_ = false;
+      AddGrant("written-meanwhile");
+    }
+
+    return new AuthorizationSnapshot(generation,
+                                     sets,
+                                     grants);
   }
 
   private StoredDecisionEngineProvider Provider()
@@ -182,21 +191,9 @@ public class StoredDecisionEngineProviderTest
                               AuthorizationOrigin.Config,
                               DateTime.UtcNow));
 
-    // As a writer does, unless the grant is written within a change under way
-    if (generation_.Stable)
-    {
-      generation_ = new AuthorizationGeneration(generation_.Begun + 1,
-                                                generation_.Begun + 1);
-    }
+    // As a writer does, once the change is written
+    Interlocked.Increment(ref generation_);
   }
-
-  private void BeginChange()
-    => generation_ = new AuthorizationGeneration(generation_.Begun + 1,
-                                                 generation_.Ended);
-
-  private void EndChange()
-    => generation_ = new AuthorizationGeneration(generation_.Begun,
-                                                 generation_.Begun);
 
   private static IEnumerable<string> Ids(StoredDecisionEngineProvider provider)
     => provider.GetEngineAsync()
@@ -446,82 +443,27 @@ public class StoredDecisionEngineProviderTest
   }
 
   [Test]
-  public async Task AReadDuringAChangeFails()
-  {
-    using var provider = Provider();
-    AddGrant("a");
-    BeginChange();
-
-    Assert.That(() => provider.GetEngineAsync()
-                              .AsTask(),
-                Throws.InstanceOf<GrantsUnavailableException>());
-
-    EndChange();
-    // The failed read is not tried again before a period
-    await Task.Delay(2 * Ttl)
-              .ConfigureAwait(false);
-
-    Assert.That(Ids(provider),
-                Is.EqualTo(new[]
-                           {
-                             "a",
-                           }));
-  }
-
-  [Test]
-  public void AReadAcrossAChangeFails()
+  public async Task AChangeWrittenWhileReadingIsReadAgain()
   {
     using var provider = Provider();
     AddGrant("a");
     changeWhileReading_ = true;
 
-    Assert.That(() => provider.GetEngineAsync()
-                              .AsTask(),
-                Throws.InstanceOf<GrantsUnavailableException>());
-  }
-
-  [Test]
-  public async Task AChangeUnderWayIsNeverServed()
-  {
-    using var provider = Provider();
-    AddGrant("a");
-    await provider.GetEngineAsync()
-                  .ConfigureAwait(false);
-
-    // Half written: b is stored but the change has not ended
-    BeginChange();
-    AddGrant("b");
-
-    var until = DateTime.UtcNow + 4 * Ttl;
-    while (DateTime.UtcNow < until)
-    {
-      try
-      {
-        Assert.That(Ids(provider),
-                    Is.EqualTo(new[]
-                               {
-                                 "a",
-                               }));
-      }
-      catch (AggregateException e) when (e.InnerException is GrantsUnavailableException)
-      {
-        // Past two periods without a read kept, refused rather than served half written
-      }
-
-      await Task.Delay(10)
-                .ConfigureAwait(false);
-    }
-
-    EndChange();
-    await Task.Delay(2 * Ttl)
-              .ConfigureAwait(false);
-
-    Assert.That(Ids(provider),
+    Assert.That((await provider.GetEngineAsync()
+                               .ConfigureAwait(false)).Grants.Select(grant => grant.Id),
                 Is.EqualTo(new[]
                            {
                              "a",
-                             "b",
                            }));
+    // The generation read before the grants differs from the one the change moved
+    Assert.That(() => Ids(provider),
+                Is.EquivalentTo(new[]
+                                {
+                                  "a",
+                                  "written-meanwhile",
+                                })
+                  .After(5000,
+                         20));
   }
 
   [Test]
@@ -609,7 +551,7 @@ public class StoredDecisionEngineProviderTest
                                   TimeSpan.FromMilliseconds(100));
     // Ignores its token, as a read blocked on a connection that no longer answers
     table_.Setup(table => table.GetGenerationAsync(It.IsAny<CancellationToken>()))
-          .Returns(new TaskCompletionSource<AuthorizationGeneration>().Task);
+          .Returns(new TaskCompletionSource<long>().Task);
 
     Assert.That(() => provider.GetEngineAsync()
                               .AsTask()
@@ -661,26 +603,5 @@ public class StoredDecisionEngineProviderTest
                 Is.SameAs(first));
     Assert.That(reads_,
                 Is.EqualTo(1));
-  }
-
-  [Test]
-  public async Task AReadDuringAChangeIsNotCounted()
-  {
-    using var provider = Provider();
-    AddGrant("a");
-    generation_ = new AuthorizationGeneration(1,
-                                              0);
-
-    for (var read = 0; read < 3; read++)
-    {
-      Assert.That(() => provider.GetEngineAsync()
-                                .AsTask(),
-                  Throws.InstanceOf<GrantsUnavailableException>());
-      await Task.Delay(Ttl * 1.25)
-                .ConfigureAwait(false);
-    }
-
-    Assert.That(exceptionManager_.Failed,
-                Is.False);
   }
 }

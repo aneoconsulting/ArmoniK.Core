@@ -21,6 +21,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using ArmoniK.Core.Adapters.PostgreSQL.Common;
+using ArmoniK.Core.Common.Exceptions;
 using ArmoniK.Core.Common.Storage;
 using ArmoniK.Core.Common.Testing;
 
@@ -34,9 +35,6 @@ namespace ArmoniK.Core.Adapters.PostgreSQL.Tests;
 
 public class AuthorizationTableTests : AuthorizationTableTestBase
 {
-  // Key of the advisory lock the table takes
-  private const long LockKey = 0x41726d6f6e694b;
-
   private static readonly DateTime Date = new(2026,
                                               1,
                                               1,
@@ -83,145 +81,86 @@ public class AuthorizationTableTests : AuthorizationTableTestBase
                     .ConfigureAwait(false);
   }
 
-  // Whether another session can take the lock, which it releases at once
-  private async Task<bool> IsFreeAsync()
-  {
-    await using var connection = await OpenAsync()
-                                   .ConfigureAwait(false);
-    var free = (bool)(await ExecuteAsync(connection,
-                                         $"SELECT pg_try_advisory_lock({LockKey})")
-                        .ConfigureAwait(false))!;
-    if (free)
-    {
-      await ExecuteAsync(connection,
-                         $"SELECT pg_advisory_unlock({LockKey})")
-        .ConfigureAwait(false);
-    }
-
-    return free;
-  }
-
   [Test]
-  public async Task ALockIsReleasedWhenDisposedCommittedOrNot()
+  public async Task AFailedChangeLeavesNothingWritten()
   {
-    foreach (var commit in new[]
-                           {
-                             false,
-                             true,
-                             false,
-                           })
-    {
-      var held = await AuthorizationTable!.LockAsync()
-                                          .ConfigureAwait(false);
-      Assert.That(await IsFreeAsync()
-                    .ConfigureAwait(false),
-                  Is.False);
-      if (commit)
-      {
-        await held.CommitAsync()
-                  .ConfigureAwait(false);
-      }
-
-      await held.DisposeAsync()
-                .ConfigureAwait(false);
-      Assert.That(await IsFreeAsync()
-                    .ConfigureAwait(false),
-                  Is.True);
-    }
-  }
-
-  [Test]
-  public async Task ALockIsReleasedAsSoonAsAStatementUnderItFails()
-  {
-    await using var held = await AuthorizationTable!.LockAsync()
-                                                    .ConfigureAwait(false);
-    var table = held.Table ?? AuthorizationTable;
-
-    // A statement under the lock stalls on a table another session locked, until it is cancelled
-    await using (var blocker = await OpenAsync()
-                                 .ConfigureAwait(false))
-    {
-      await using var transaction = await blocker.BeginTransactionAsync()
-                                                 .ConfigureAwait(false);
-      await ExecuteAsync(blocker,
-                         "LOCK TABLE grants IN ACCESS EXCLUSIVE MODE")
-        .ConfigureAwait(false);
-      using var stalled = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-      Assert.That(() => table.CreateGrantAsync(Grant("stalled"),
-                                               stalled.Token),
-                  Throws.InstanceOf<OperationCanceledException>());
-    }
-
-    // Not kept by a connection until it is disposed: another replica can reconcile at once, and this one cannot keep
-    // anything it wrote
-    Assert.That(await IsFreeAsync()
-                  .ConfigureAwait(false),
-                Is.True);
-    Assert.That(() => held.CommitAsync(),
-                Throws.Exception);
-  }
-
-  [Test]
-  public async Task WritesUnderALostLockAreNeverServed()
-  {
-    // Another replica, with its own connections
-    using var replica = new PostgresDatabaseProvider();
-    var other = replica.GetServiceProvider()
-                       .GetRequiredService<IAuthorizationTable>();
-    await other.Init(CancellationToken.None)
-               .ConfigureAwait(false);
-
-    await using var held = await AuthorizationTable!.LockAsync()
-                                                    .ConfigureAwait(false);
-    var table = held.Table ?? AuthorizationTable;
-    var generation = await table.BeginChangeAsync()
-                                .ConfigureAwait(false);
-    await table.CreateGrantAsync(Grant("before-loss"))
-               .ConfigureAwait(false);
-
-    // The server ends the session holding the lock, as on a failover, and releases the lock with it
-    await using (var connection = await OpenAsync(replica)
-                                    .ConfigureAwait(false))
-    {
-      await ExecuteAsync(connection,
-                         "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid <> pg_backend_pid()")
-        .ConfigureAwait(false);
-    }
-
-    // The other replica takes the lock over and completes its change
-    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-    await using (var taken = await other.LockAsync(timeout.Token)
-                                        .ConfigureAwait(false))
-    {
-      var store = taken.Table ?? other;
-      var begun = await store.BeginChangeAsync()
+    await AuthorizationTable!.WriteAsync([Grant("kept")],
+                             [
+                               new PermissionSetData("reader",
+                                                     1,
+                                                     ["data:read"],
+                                                     AuthorizationOrigin.Config),
+                             ])
                              .ConfigureAwait(false);
-      await store.CreateGrantAsync(Grant("other"))
-                 .ConfigureAwait(false);
-      await store.EndChangeAsync(begun)
-                 .ConfigureAwait(false);
-      await taken.CommitAsync()
-                 .ConfigureAwait(false);
-    }
+    var generation = await AuthorizationTable.GetGenerationAsync()
+                                             .ConfigureAwait(false);
 
-    // What the first replica writes afterwards is refused, and nothing it wrote under the lock is kept
-    Assert.That(() => table.CreateGrantAsync(Grant("after-loss")),
-                Throws.Exception);
-    Assert.That(() => table.EndChangeAsync(generation),
-                Throws.Exception);
-    Assert.That(() => held.CommitAsync(),
-                Throws.Exception);
+    // The grant is deleted before the set clashes with its stored version
+    Assert.That(() => AuthorizationTable.ApplyAsync(new AuthorizationChange(1,
+                                                                            ["kept"],
+                                                                            [
+                                                                              new PermissionSetData("reader",
+                                                                                                    1,
+                                                                                                    ["data:delete"],
+                                                                                                    AuthorizationOrigin.Config),
+                                                                            ],
+                                                                            [],
+                                                                            [Grant("created")])),
+                Throws.InstanceOf<PermissionSetVersionAlreadyExistsException>());
 
-    Assert.That((await other.GetGenerationAsync()
-                            .ConfigureAwait(false)).Stable,
-                Is.True);
-    Assert.That(await other.ListGrantsAsync()
-                           .Select(grant => grant.GrantId)
-                           .ToListAsync()
-                           .ConfigureAwait(false),
-                Is.EquivalentTo(new[]
-                                {
-                                  "other",
-                                }));
+    Assert.That(await AuthorizationTable.ListGrantsAsync()
+                                        .Select(grant => grant.GrantId)
+                                        .ToListAsync()
+                                        .ConfigureAwait(false),
+                Is.EqualTo(new[]
+                           {
+                             "kept",
+                           }));
+    Assert.That(await AuthorizationTable.GetConfigRevisionAsync()
+                                        .ConfigureAwait(false),
+                Is.Zero);
+    Assert.That(await AuthorizationTable.GetGenerationAsync()
+                                        .ConfigureAwait(false),
+                Is.EqualTo(generation));
+  }
+
+  [Test]
+  public async Task AChangeWaitsForTheOneBeingWrittenAndSeesItsRevision()
+  {
+    await AuthorizationTable!.WriteAsync()
+                             .ConfigureAwait(false);
+
+    // Another replica is writing a change of revision 5
+    await using var other = await OpenAsync()
+                              .ConfigureAwait(false);
+    await using var transaction = await other.BeginTransactionAsync()
+                                             .ConfigureAwait(false);
+    await ExecuteAsync(other,
+                       "SELECT revision FROM authorization_state WHERE id = 0 FOR UPDATE")
+      .ConfigureAwait(false);
+
+    var change = AuthorizationTable.ApplyAsync(new AuthorizationChange(1,
+                                                                       [],
+                                                                       [],
+                                                                       [],
+                                                                       [Grant("older")]));
+    await Task.Delay(TimeSpan.FromMilliseconds(500))
+              .ConfigureAwait(false);
+    Assert.That(change.IsCompleted,
+                Is.False);
+
+    await ExecuteAsync(other,
+                       "UPDATE authorization_state SET revision = 5, generation = generation + 1 WHERE id = 0")
+      .ConfigureAwait(false);
+    await transaction.CommitAsync()
+                     .ConfigureAwait(false);
+
+    Assert.That(await change.WaitAsync(TimeSpan.FromSeconds(10))
+                            .ConfigureAwait(false),
+                Is.Null);
+    Assert.That(await AuthorizationTable.ListGrantsAsync()
+                                        .ToListAsync()
+                                        .ConfigureAwait(false),
+                Is.Empty);
   }
 }

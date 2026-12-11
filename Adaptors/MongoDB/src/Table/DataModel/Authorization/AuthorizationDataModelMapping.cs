@@ -42,21 +42,15 @@ public record PermissionSetVersionData(string              Id,
                                        AuthorizationOrigin Origin);
 
 /// <summary>
-///   State shared by the replicas: the revision of the configuration, the lock serializing changes, and the
-///   generation of the grants and permission sets
+///   State shared by the replicas: the revision of the configuration, and the generation of the grants and permission
+///   sets
 /// </summary>
 /// <param name="Id">Identifier of the document</param>
 /// <param name="Revision">Revision of the configuration</param>
-/// <param name="Owner">Holder of the lock</param>
-/// <param name="ExpiresAt">When the lock may be taken over</param>
-/// <param name="Begun">Generation of the last change that began</param>
-/// <param name="Ended">Generation of the last change that ended</param>
-public record AuthorizationStateData(string    Id,
-                                     int       Revision,
-                                     string?   Owner,
-                                     DateTime? ExpiresAt,
-                                     long      Begun = 0,
-                                     long      Ended = 0);
+/// <param name="Generation">Generation of the grants and permission sets</param>
+public record AuthorizationStateData(string Id,
+                                     int    Revision,
+                                     long   Generation = 0);
 
 /// <summary>
 ///   Mapping of <see cref="GrantData" />
@@ -214,24 +208,15 @@ public class AuthorizationStateDataModelMapping : IMongoDataModelMapping<Authori
                                                             {
                                                               cm.MapIdProperty(nameof(AuthorizationStateData.Id))
                                                                 .SetIsRequired(true);
-                                                              // Each document holds only some of them: the generation is created by an upsert of its counters
+                                                              // Each document holds only one of them: each is created by an upsert of its own field
                                                               cm.MapProperty(nameof(AuthorizationStateData.Revision))
                                                                 .SetDefaultValue(0);
-                                                              cm.MapProperty(nameof(AuthorizationStateData.Owner))
-                                                                .SetDefaultValue((object?)null);
-                                                              cm.MapProperty(nameof(AuthorizationStateData.ExpiresAt))
-                                                                .SetDefaultValue((object?)null);
-                                                              cm.MapProperty(nameof(AuthorizationStateData.Begun))
-                                                                .SetDefaultValue(0L);
-                                                              cm.MapProperty(nameof(AuthorizationStateData.Ended))
+                                                              cm.MapProperty(nameof(AuthorizationStateData.Generation))
                                                                 .SetDefaultValue(0L);
                                                               cm.SetIgnoreExtraElements(true);
                                                               cm.MapCreator(model => new AuthorizationStateData(model.Id,
                                                                                                                 model.Revision,
-                                                                                                                model.Owner,
-                                                                                                                model.ExpiresAt,
-                                                                                                                model.Begun,
-                                                                                                                model.Ended));
+                                                                                                                model.Generation));
                                                             });
     }
   }

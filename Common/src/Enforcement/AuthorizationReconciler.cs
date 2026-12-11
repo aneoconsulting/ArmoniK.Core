@@ -22,6 +22,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using ArmoniK.Core.Authorization;
+using ArmoniK.Core.Common.Exceptions;
 using ArmoniK.Core.Common.Injection.Options;
 using ArmoniK.Core.Common.Storage;
 
@@ -35,11 +36,16 @@ namespace ArmoniK.Core.Common.Enforcement;
 /// <remarks>
 ///   Grants and permission sets written by the administration API are never changed. A configuration older than
 ///   the one stored changes nothing, so that a replica restarting with a previous configuration does not bring
-///   back a revoked grant.
+///   back a revoked grant. The change is computed from what is stored, written, then computed again until nothing is
+///   left to write, so that a change that another replica wrote at the same time, or that a store without transactions
+///   left partly written, is completed.
 /// </remarks>
 public class AuthorizationReconciler
 {
   private const string Actor = "config";
+
+  // Changes written before giving up, when other writers keep changing the grants
+  private const int MaxChanges = 3;
 
   private readonly AuthorizationAudit               audit_;
   private readonly ILogger<AuthorizationReconciler> logger_;
@@ -69,8 +75,8 @@ public class AuthorizationReconciler
   /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
   /// <returns>Whether the configuration was applied, false when it is older than the stored one</returns>
   /// <exception cref="InvalidOperationException">
-  ///   The configuration would leave a grant refused, or is older than the stored one while a change is left unfinished;
-  ///   nothing is changed
+  ///   The configuration would leave a grant refused, or the stored grants still differ from it after several changes;
+  ///   the change that would leave a grant refused is not written
   /// </exception>
   public async Task<bool> ReconcileAsync(CancellationToken cancellationToken = default)
   {
@@ -79,44 +85,72 @@ public class AuthorizationReconciler
                                                   .ToDictionary(grant => grant.Id,
                                                                 StringComparer.Ordinal);
 
-    await using var held = await table_.LockAsync(cancellationToken)
-                                       .ConfigureAwait(false);
-    // A lock lost while reconciling stops the writes that follow
-    using var whileHeld = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken,
-                                                                          held.Lost);
-    cancellationToken = whileHeld.Token;
-    // Read and written through the lock: a store whose lock is a transaction writes in it
-    var store = held.Table ?? table_;
-
-    var revision = await store.GetConfigRevisionAsync(cancellationToken)
-                              .ConfigureAwait(false);
-    if (options_.ConfigRevision < revision)
+    for (var written = 0;; written++)
     {
-      // An older configuration can neither complete a change it does not know nor end it half written: until a later
-      // one is reconciled, every request is refused, so the replica does not start
-      var stored = await store.GetGenerationAsync(cancellationToken)
-                              .ConfigureAwait(false);
-      if (!stored.Stable)
+      var revision = await table_.GetConfigRevisionAsync(cancellationToken)
+                                 .ConfigureAwait(false);
+      if (options_.ConfigRevision < revision)
       {
-        throw new InvalidOperationException($"Authorization configuration revision {options_.ConfigRevision} is older than the stored revision {revision}, " +
-                                            "and a change of the grants was left unfinished by a writer that failed: every request is refused "              +
-                                            $"until a configuration of revision {revision} or later is reconciled");
+        logger_.LogWarning("Authorization configuration revision {Revision} is older than the stored revision {Stored}, it is not applied",
+                           options_.ConfigRevision,
+                           revision);
+        return false;
       }
 
-      logger_.LogWarning("Authorization configuration revision {Revision} is older than the stored revision {Stored}, it is not applied",
-                         options_.ConfigRevision,
-                         revision);
-      return false;
-    }
+      var plan = await PlanAsync(desiredSets,
+                                 desiredGrants,
+                                 // Recorded once, though the stored sets are read again after each change
+                                 written == 0,
+                                 cancellationToken)
+                   .ConfigureAwait(false);
+      if (plan.Change.IsEmpty && revision == options_.ConfigRevision)
+      {
+        return true;
+      }
 
-    var storedSets = await store.ListPermissionSetsAsync(cancellationToken)
-                                .ToDictionaryAsync(set => set.Name,
-                                                   StringComparer.Ordinal,
-                                                   cancellationToken)
-                                .ConfigureAwait(false);
-    var storedGrants = await store.ListGrantsAsync(cancellationToken)
-                                  .ToListAsync(cancellationToken)
-                                  .ConfigureAwait(false);
+      if (written == MaxChanges)
+      {
+        throw new InvalidOperationException($"The stored grants still differ from the authorization configuration after {MaxChanges} changes: " +
+                                            "other writers keep changing them");
+      }
+
+      long? generation;
+      try
+      {
+        generation = await table_.ApplyAsync(plan.Change,
+                                             cancellationToken)
+                                 .ConfigureAwait(false);
+      }
+      catch (PermissionSetVersionAlreadyExistsException e)
+      {
+        // Another writer stored this version of a set meanwhile, with other permissions: numbered again after it
+        logger_.LogWarning(e,
+                           "A permission set changed while the authorization configuration was written, it is written again");
+        continue;
+      }
+
+      if (generation is null)
+      {
+        logger_.LogWarning("Authorization configuration revision {Revision} was overtaken by a later revision while it was written, it is not applied",
+                           options_.ConfigRevision);
+        return false;
+      }
+
+      Record(plan,
+             generation.Value);
+    }
+  }
+
+  // The change making the stored grants and sets match the configuration, checked to leave no grant refused
+  private async Task<Plan> PlanAsync(IReadOnlyDictionary<string, PermissionSet> desiredSets,
+                                     Dictionary<string, GrantDefinition>        desiredGrants,
+                                     bool                                       recordFaults,
+                                     CancellationToken                          cancellationToken)
+  {
+    var stored = await table_.ReadAsync(cancellationToken)
+                             .ConfigureAwait(false);
+    var storedSets = stored.PermissionSets.ToDictionary(set => set.Name,
+                                                        StringComparer.Ordinal);
 
     // What the stored sets become
     var setChanges = new List<PermissionSetData>();
@@ -127,22 +161,36 @@ public class AuthorizationReconciler
       // Unchanged, or written by the administration API, which is never changed. A malformed set of the configuration
       // is written again, which heals it
       if (storedSets.TryGetValue(set.Name,
-                                 out var stored) && (stored.Origin != AuthorizationOrigin.Config || (stored.Permissions is not null &&
-                                                                                                     stored.Permissions.Order(StringComparer.Ordinal)
-                                                                                                           .SequenceEqual(permissions))))
+                                 out var current) && (current.Origin != AuthorizationOrigin.Config || (current.Permissions is not null &&
+                                                                                                       current.Permissions.Order(StringComparer.Ordinal)
+                                                                                                              .SequenceEqual(permissions))))
       {
         continue;
       }
 
       // Numbered after every stored version: those of a set deleted before, kept for the audit records citing them, and
-      // one a failed change wrote without making it current, which must not block the next change
-      var latest = await store.GetLatestPermissionSetVersionAsync(set.Name,
-                                                                  cancellationToken)
-                              .ConfigureAwait(false);
-      setChanges.Add(new PermissionSetData(set.Name,
-                                           latest + 1,
-                                           permissions,
-                                           AuthorizationOrigin.Config));
+      // one a failed change wrote without making it current, which must not block the next change. The latest version is
+      // written again when it holds these permissions, as when another writer of this configuration stored it since the
+      // sets were read
+      var latest = await table_.GetLatestPermissionSetVersionAsync(set.Name,
+                                                                   cancellationToken)
+                               .ConfigureAwait(false);
+      var desired = new PermissionSetData(set.Name,
+                                          latest,
+                                          permissions,
+                                          AuthorizationOrigin.Config);
+      var latestSet = latest == 0
+                        ? null
+                        : await table_.GetPermissionSetVersionAsync(set.Name,
+                                                                    latest,
+                                                                    cancellationToken)
+                                      .ConfigureAwait(false);
+      setChanges.Add(latestSet is not null && latestSet.Permissions is not null && latestSet.SameAs(desired)
+                       ? desired
+                       : desired with
+                         {
+                           Version = latest + 1,
+                         });
     }
 
     var setDeletions = storedSets.Values.Where(set => set.Origin == AuthorizationOrigin.Config && !desiredSets.ContainsKey(set.Name))
@@ -151,7 +199,9 @@ public class AuthorizationReconciler
     // An invalid set is left out as when deciding: the grants naming it are refused below. Parsed once, so that its
     // faults are recorded once
     var currentSets = AuthorizationConfiguration.StoredPermissionSets(storedSets.Values,
-                                                                      audit_);
+                                                                      recordFaults
+                                                                        ? audit_
+                                                                        : null);
     var finalSets = new Dictionary<string, PermissionSet>(currentSets,
                                                           StringComparer.Ordinal);
     foreach (var set in setDeletions)
@@ -167,8 +217,8 @@ public class AuthorizationReconciler
     }
 
     // What the stored grants become
-    var apiGrants = storedGrants.Where(grant => grant.Origin == AuthorizationOrigin.Api)
-                                .ToList();
+    var apiGrants = stored.Grants.Where(grant => grant.Origin == AuthorizationOrigin.Api)
+                          .ToList();
     var clash = apiGrants.Where(grant => desiredGrants.ContainsKey(grant.GrantId))
                          .Select(grant => grant.GrantId)
                          .ToList();
@@ -177,14 +227,23 @@ public class AuthorizationReconciler
       throw new InvalidOperationException($"Grants of the configuration have the identifier of grants written by the administration API: {string.Join(", ", clash)}");
     }
 
-    var configGrants = storedGrants.Where(grant => grant.Origin == AuthorizationOrigin.Config)
-                                   .ToDictionary(grant => grant.GrantId,
-                                                 StringComparer.Ordinal);
+    var configGrants = stored.Grants.Where(grant => grant.Origin == AuthorizationOrigin.Config)
+                             .ToDictionary(grant => grant.GrantId,
+                                           StringComparer.Ordinal);
+    // A changed grant is deleted then written again, so that it is never read with part of each definition
     var grantDeletions = configGrants.Values.Where(grant => !desiredGrants.TryGetValue(grant.GrantId,
                                                                                        out var desired) || grant.ToDefinition() != desired)
                                      .ToList();
+    var now = time_.GetUtcNow()
+                   .UtcDateTime;
     var grantCreations = desiredGrants.Values.Where(desired => !configGrants.TryGetValue(desired.Id,
-                                                                                         out var stored) || stored.ToDefinition() != desired)
+                                                                                         out var current) || current.ToDefinition() != desired)
+                                      .Select(grant => new GrantData(grant.Id,
+                                                                     grant.Principal,
+                                                                     grant.PermissionSet,
+                                                                     grant.Condition,
+                                                                     AuthorizationOrigin.Config,
+                                                                     now))
                                       .ToList();
 
     // A grant of the administration API already refused with the stored sets, such as one naming a malformed set, does
@@ -205,171 +264,70 @@ public class AuthorizationReconciler
       throw new InvalidOperationException($"The authorization configuration is refused: {string.Join("; ", rejected.Select(r => r.Error.Message))}");
     }
 
-    // Written as one change, so that no replica reads it half written. A change a failed writer left unended is ended
-    // by this one, even with nothing else to write
-    var current = await store.GetGenerationAsync(cancellationToken)
-                             .ConfigureAwait(false);
-    var changing = !current.Stable || setChanges.Count + grantDeletions.Count + grantCreations.Count + setDeletions.Count != 0;
-    cancellationToken.ThrowIfCancellationRequested();
-    var generation = changing
-                       ? await store.BeginChangeAsync(cancellationToken)
-                                    .ConfigureAwait(false)
-                       : 0;
-
-    // Recorded once kept: what a store whose lock is a transaction discards was never changed
-    var records = new List<(string Actor, long Generation, string Change, string Subject, object Details)>();
-
-    void Record(string actor,
-                long   generation,
-                string change,
-                string subject,
-                object details)
-    {
-      if (held.Atomic)
-      {
-        records.Add((actor, generation, change, subject, details));
-      }
-      else
-      {
-        audit_.RecordChange(actor,
-                            generation,
-                            change,
-                            subject,
-                            details);
-      }
-    }
-
-    try
-    {
-      // Before anything is written: a change of this revision left unfinished must not be completed by an older
-      // configuration, which would write again what this one revoked
-      cancellationToken.ThrowIfCancellationRequested();
-      await store.SetConfigRevisionAsync(options_.ConfigRevision,
-                                         cancellationToken)
-                 .ConfigureAwait(false);
-
-      foreach (var set in setChanges)
-      {
-        cancellationToken.ThrowIfCancellationRequested();
-        await store.SetPermissionSetAsync(set,
-                                          cancellationToken)
-                   .ConfigureAwait(false);
-        Record(Actor,
-               generation,
-               "PermissionSetChanged",
-               set.Name,
-               new
-               {
-                 OldVersion = storedSets.GetValueOrDefault(set.Name)
-                                        ?.Version,
-                 NewVersion = set.Version,
-                 set.Permissions,
-               });
-      }
-
-      foreach (var grant in grantDeletions)
-      {
-        cancellationToken.ThrowIfCancellationRequested();
-        await store.DeleteGrantAsync(grant.GrantId,
-                                     cancellationToken)
-                   .ConfigureAwait(false);
-        Record(Actor,
-               generation,
-               "GrantDeleted",
-               grant.GrantId,
-               grant);
-      }
-
-      foreach (var grant in grantCreations)
-      {
-        var data = new GrantData(grant.Id,
-                                 grant.Principal,
-                                 grant.PermissionSet,
-                                 grant.Condition,
-                                 AuthorizationOrigin.Config,
-                                 time_.GetUtcNow()
-                                      .UtcDateTime);
-        cancellationToken.ThrowIfCancellationRequested();
-        await store.CreateGrantAsync(data,
-                                     cancellationToken)
-                   .ConfigureAwait(false);
-        Record(Actor,
-               generation,
-               "GrantCreated",
-               grant.Id,
-               data);
-      }
-
-      foreach (var set in setDeletions)
-      {
-        cancellationToken.ThrowIfCancellationRequested();
-        await store.DeletePermissionSetAsync(set.Name,
-                                             cancellationToken)
-                   .ConfigureAwait(false);
-        Record(Actor,
-               generation,
-               "PermissionSetDeleted",
-               set.Name,
-               new
-               {
-                 OldVersion = set.Version,
-               });
-      }
-
-      // Left unended when a write fails, so that what was written is not read before a later change completes it. A store
-      // whose lock is a transaction discards it all instead
-      if (changing)
-      {
-        cancellationToken.ThrowIfCancellationRequested();
-        await store.EndChangeAsync(generation,
-                                   cancellationToken)
-                   .ConfigureAwait(false);
-
-        // Another writer changed the grants meanwhile, so the lock was lost and what was written here may mix with its
-        // change: a change is left unended, so that none of it is served until a reconciliation completes it
-        var ended = await store.GetGenerationAsync(cancellationToken)
-                               .ConfigureAwait(false);
-        if (ended.Ended != generation)
-        {
-          throw new InvalidOperationException($"The grants were changed by another writer during the change of generation {generation}: " +
-                                              "the lock was lost, and the grants are refused until a reconciliation completes them");
-        }
-      }
-
-      await held.CommitAsync(cancellationToken)
-                .ConfigureAwait(false);
-    }
-    // Nothing is left written by a store whose lock is a transaction: no change is begun again, which would refuse every
-    // request until the next reconciliation
-    catch (Exception) when (changing && !held.Atomic)
-    {
-      // A writer stopped after it began writing, such as one whose lock was lost meanwhile: a write may have landed after
-      // another writer ended its change. A change is begun again, whatever the cancellation, so that none of it is served
-      // until a reconciliation completes it
-      try
-      {
-        await store.BeginChangeAsync(CancellationToken.None)
-                   .ConfigureAwait(false);
-      }
-      catch (Exception again)
-      {
-        logger_.LogError(again,
-                         "The change of generation {Generation} failed and could not be left unended: the grants may be served mixed",
-                         generation);
-      }
-
-      throw;
-    }
-
-    foreach (var record in records)
-    {
-      audit_.RecordChange(record.Actor,
-                          record.Generation,
-                          record.Change,
-                          record.Subject,
-                          record.Details);
-    }
-
-    return true;
+    return new Plan(new AuthorizationChange(options_.ConfigRevision,
+                                            grantDeletions.Select(grant => grant.GrantId)
+                                                          .ToList(),
+                                            setChanges,
+                                            setDeletions.Select(set => set.Name)
+                                                        .ToList(),
+                                            grantCreations),
+                    storedSets,
+                    grantDeletions,
+                    setDeletions);
   }
+
+  // Recorded once written, in the order of the writes
+  private void Record(Plan plan,
+                      long generation)
+  {
+    foreach (var grant in plan.DeletedGrants)
+    {
+      audit_.RecordChange(Actor,
+                          generation,
+                          "GrantDeleted",
+                          grant.GrantId,
+                          grant);
+    }
+
+    foreach (var set in plan.Change.SetChanges)
+    {
+      audit_.RecordChange(Actor,
+                          generation,
+                          "PermissionSetChanged",
+                          set.Name,
+                          new
+                          {
+                            OldVersion = plan.StoredSets.GetValueOrDefault(set.Name)
+                                             ?.Version,
+                            NewVersion = set.Version,
+                            set.Permissions,
+                          });
+    }
+
+    foreach (var set in plan.DeletedSets)
+    {
+      audit_.RecordChange(Actor,
+                          generation,
+                          "PermissionSetDeleted",
+                          set.Name,
+                          new
+                          {
+                            OldVersion = set.Version,
+                          });
+    }
+
+    foreach (var grant in plan.Change.GrantCreations)
+    {
+      audit_.RecordChange(Actor,
+                          generation,
+                          "GrantCreated",
+                          grant.GrantId,
+                          grant);
+    }
+  }
+
+  private sealed record Plan(AuthorizationChange                   Change,
+                             Dictionary<string, PermissionSetData> StoredSets,
+                             List<GrantData>                       DeletedGrants,
+                             List<PermissionSetData>               DeletedSets);
 }

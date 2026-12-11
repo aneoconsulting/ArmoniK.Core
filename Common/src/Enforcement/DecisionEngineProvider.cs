@@ -94,8 +94,7 @@ public sealed class StoredDecisionEngineProvider : IDecisionEngineProvider, IDis
   ///   The generation is read once per period, and the grants only when it moved, by a single read shared by the callers
   ///   waiting for it; a failed read is not tried again before a period either. Until the engine read last is two periods
   ///   old, it is served while the grants are read again; past that, callers wait for the read, and are refused when it
-  ///   fails. A read during a change of the grants fails, so that the change is never decided on half written. A read
-  ///   taking longer than <see cref="AuthorizationOptions.GrantReadTimeout" /> fails as well.
+  ///   fails. A read taking longer than <see cref="AuthorizationOptions.GrantReadTimeout" /> fails as well.
   /// </remarks>
   public async ValueTask<DecisionEngine> GetEngineAsync(CancellationToken cancellationToken = default)
   {
@@ -135,12 +134,6 @@ public sealed class StoredDecisionEngineProvider : IDecisionEngineProvider, IDis
                    .WaitAsync(timeout.Token)
                    .ConfigureAwait(false);
     }
-    catch (GrantsUnavailableException e)
-    {
-      logger_.LogWarning(e,
-                         "Grants could not be read");
-      throw;
-    }
     // A read past its deadline is a fault like any other, unlike a read cancelled by its caller
     catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
     {
@@ -155,12 +148,10 @@ public sealed class StoredDecisionEngineProvider : IDecisionEngineProvider, IDis
 
   private async Task<DecisionEngine> ReadAsync(CancellationToken cancellationToken)
   {
-    // Kept only when no change was under way, so that a change is never read half written
-    var before = await table_.GetGenerationAsync(cancellationToken)
-                             .ConfigureAwait(false);
-
-    // Every change moves the generation, so the engine read last is still the one in force
-    if (before.Stable && last_?.Generation == before.Ended)
+    // Every change moves the generation once written, so the engine read last is still the one in force
+    var generation = await table_.GetGenerationAsync(cancellationToken)
+                                 .ConfigureAwait(false);
+    if (last_?.Generation == generation)
     {
       last_ = last_ with
               {
@@ -169,40 +160,28 @@ public sealed class StoredDecisionEngineProvider : IDecisionEngineProvider, IDis
       return last_.Engine;
     }
 
-    var loaded = await LoadAsync(cancellationToken)
-                   .ConfigureAwait(false);
-    var after = await table_.GetGenerationAsync(cancellationToken)
-                            .ConfigureAwait(false);
-    if (!before.Stable || after != before)
-    {
-      // A change under way is not a fault of the control plane: not counted toward the errors that stop it
-      throw new GrantsUnavailableException($"Grants were being changed while they were read, at generation {after.Begun}");
-    }
+    // Read with the generation read before the grants: a change written meanwhile moves it, so that they are read again
+    var snapshot = await table_.ReadAsync(cancellationToken)
+                               .ConfigureAwait(false);
+    var loaded = Load(snapshot);
 
-    if (last_?.Generation != before.Ended)
+    if (last_?.Generation != snapshot.Generation)
     {
-      audit_.RecordGeneration(before.Ended);
+      audit_.RecordGeneration(snapshot.Generation);
     }
 
     last_ = new Loaded(loaded,
-                       before.Ended,
+                       snapshot.Generation,
                        Stopwatch.GetTimestamp());
     return loaded;
   }
 
-  private async Task<DecisionEngine> LoadAsync(CancellationToken cancellationToken)
+  private DecisionEngine Load(AuthorizationSnapshot snapshot)
   {
-    var sets = AuthorizationConfiguration.StoredPermissionSets(await table_.ListPermissionSetsAsync(cancellationToken)
-                                                                           .ToListAsync(cancellationToken)
-                                                                           .ConfigureAwait(false),
+    var sets = AuthorizationConfiguration.StoredPermissionSets(snapshot.PermissionSets,
                                                                audit_);
 
-    var grants = await table_.ListGrantsAsync(cancellationToken)
-                             .Select(grant => grant.ToDefinition())
-                             .ToListAsync(cancellationToken)
-                             .ConfigureAwait(false);
-
-    var engine = DecisionEngine.Build(grants,
+    var engine = DecisionEngine.Build(snapshot.Grants.Select(grant => grant.ToDefinition()),
                                       sets,
                                       out var rejected);
 
@@ -232,10 +211,10 @@ public static class AuthorizationConfiguration
   ///   the grants naming it are refused as for a missing set
   /// </summary>
   /// <param name="stored">Permission sets as stored</param>
-  /// <param name="audit">Audit recording the permissions left out</param>
+  /// <param name="audit">Audit recording the permissions left out, null to record nothing</param>
   /// <returns>The permission sets, by name</returns>
   internal static Dictionary<string, PermissionSet> StoredPermissionSets(IEnumerable<PermissionSetData> stored,
-                                                                         AuthorizationAudit             audit)
+                                                                         AuthorizationAudit?            audit)
   {
     var sets = new Dictionary<string, PermissionSet>(StringComparer.Ordinal);
 
@@ -245,8 +224,8 @@ public static class AuthorizationConfiguration
       // every request undecided
       if (string.IsNullOrWhiteSpace(set.Name) || set.Permissions is null || set.Permissions.Any(permission => permission is null))
       {
-        audit.RecordFault($"permission set {set.Name}",
-                          "the stored set has no name, no permission list or a null permission: it is left out");
+        audit?.RecordFault($"permission set {set.Name}",
+                           "the stored set has no name, no permission list or a null permission: it is left out");
         continue;
       }
 
@@ -256,8 +235,8 @@ public static class AuthorizationConfiguration
                                                out var unknown);
       if (unknown.Count != 0)
       {
-        audit.RecordFault($"permission set {set.Name}",
-                          $"permissions that are not in the catalogue are left out: {string.Join(", ", unknown)}");
+        audit?.RecordFault($"permission set {set.Name}",
+                           $"permissions that are not in the catalogue are left out: {string.Join(", ", unknown)}");
       }
     }
 

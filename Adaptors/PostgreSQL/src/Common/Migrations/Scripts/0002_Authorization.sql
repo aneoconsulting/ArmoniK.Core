@@ -36,14 +36,13 @@ CREATE TABLE IF NOT EXISTS permission_set_versions (
     PRIMARY KEY (name, version)
 );
 
--- Revision of the configuration last reconciled, and generation of the grants and permission sets: the last change
--- that began, and the last that ended
+-- Revision of the configuration last reconciled, and generation of the grants and permission sets, moved by every
+-- change. Its only row is locked by the transaction writing a change, which serializes the changes
 
 CREATE TABLE IF NOT EXISTS authorization_state (
-    id       INTEGER PRIMARY KEY,
-    revision INTEGER NOT NULL DEFAULT 0,
-    begun    BIGINT NOT NULL DEFAULT 0,
-    ended    BIGINT NOT NULL DEFAULT 0
+    id         INTEGER PRIMARY KEY,
+    revision   INTEGER NOT NULL DEFAULT 0,
+    generation BIGINT NOT NULL DEFAULT 0
 );
 
 -- The legacy user, role and certificate tables are replaced by the grants of the access model. They are left in

@@ -15,8 +15,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -31,16 +29,16 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 namespace ArmoniK.Core.Adapters.Memory;
 
 /// <inheritdoc />
+/// <remarks>Every access holds one lock, so that a change is written and read whole</remarks>
 public class AuthorizationTable : IAuthorizationTable
 {
-  private readonly object                                                 generationLock_ = new();
-  private readonly ConcurrentDictionary<string, GrantData>                grants_         = new();
-  private readonly SemaphoreSlim                                          lock_           = new(1);
-  private readonly ConcurrentDictionary<string, PermissionSetData>        sets_           = new();
-  private readonly ConcurrentDictionary<(string, int), PermissionSetData> versions_       = new();
-  private          AuthorizationGeneration                                generation_;
-  private          bool                                                   isInitialized_;
-  private          int                                                    revision_;
+  private readonly Dictionary<string, GrantData>                grants_   = new();
+  private readonly Lock                                         lock_     = new();
+  private readonly Dictionary<string, PermissionSetData>        sets_     = new();
+  private readonly Dictionary<(string, int), PermissionSetData> versions_ = new();
+  private          long                                         generation_;
+  private          bool                                         isInitialized_;
+  private          int                                          revision_;
 
   /// <inheritdoc />
   public Task<HealthCheckResult> Check(HealthCheckTag tag)
@@ -57,141 +55,123 @@ public class AuthorizationTable : IAuthorizationTable
 
   /// <inheritdoc />
   public IAsyncEnumerable<GrantData> ListGrantsAsync(CancellationToken cancellationToken = default)
-    => grants_.Values.ToList()
-              .ToAsyncEnumerable();
-
-  /// <inheritdoc />
-  public Task CreateGrantAsync(GrantData         grant,
-                               CancellationToken cancellationToken = default)
-    => grants_.TryAdd(grant.GrantId,
-                      grant)
-         ? Task.CompletedTask
-         : throw new GrantAlreadyExistsException($"Grant '{grant.GrantId}' already exists");
-
-  /// <inheritdoc />
-  public Task<bool> DeleteGrantAsync(string            grantId,
-                                     CancellationToken cancellationToken = default)
-    => Task.FromResult(grants_.TryRemove(grantId,
-                                         out _));
+  {
+    lock (lock_)
+    {
+      return grants_.Values.ToList()
+                    .ToAsyncEnumerable();
+    }
+  }
 
   /// <inheritdoc />
   public IAsyncEnumerable<PermissionSetData> ListPermissionSetsAsync(CancellationToken cancellationToken = default)
-    => sets_.Values.ToList()
-            .ToAsyncEnumerable();
+  {
+    lock (lock_)
+    {
+      return sets_.Values.ToList()
+                  .ToAsyncEnumerable();
+    }
+  }
 
   /// <inheritdoc />
   public Task<PermissionSetData?> GetPermissionSetVersionAsync(string            name,
                                                                int               version,
                                                                CancellationToken cancellationToken = default)
-    => Task.FromResult(versions_.GetValueOrDefault((name, version)));
+  {
+    lock (lock_)
+    {
+      return Task.FromResult(versions_.GetValueOrDefault((name, version)));
+    }
+  }
 
   /// <inheritdoc />
   public Task<int> GetLatestPermissionSetVersionAsync(string            name,
                                                       CancellationToken cancellationToken = default)
-    => Task.FromResult(versions_.Keys.Where(key => key.Item1 == name)
-                                .Select(key => key.Item2)
-                                .DefaultIfEmpty(0)
-                                .Max());
-
-  /// <inheritdoc />
-  public Task SetPermissionSetAsync(PermissionSetData permissionSet,
-                                    CancellationToken cancellationToken = default)
   {
-    var stored = versions_.GetOrAdd((permissionSet.Name, permissionSet.Version),
-                                    permissionSet);
-    if (!stored.SameAs(permissionSet))
+    lock (lock_)
     {
-      throw new PermissionSetVersionAlreadyExistsException($"Permission set {permissionSet.Name}@{permissionSet.Version} is already stored with other permissions");
+      return Task.FromResult(versions_.Keys.Where(key => key.Item1 == name)
+                                      .Select(key => key.Item2)
+                                      .DefaultIfEmpty(0)
+                                      .Max());
     }
-
-    sets_[permissionSet.Name] = permissionSet;
-    return Task.CompletedTask;
   }
-
-  /// <inheritdoc />
-  public Task<bool> DeletePermissionSetAsync(string            name,
-                                             CancellationToken cancellationToken = default)
-    => Task.FromResult(sets_.TryRemove(name,
-                                       out _));
 
   /// <inheritdoc />
   public Task<int> GetConfigRevisionAsync(CancellationToken cancellationToken = default)
-    => Task.FromResult(revision_);
-
-  /// <inheritdoc />
-  public Task SetConfigRevisionAsync(int               revision,
-                                     CancellationToken cancellationToken = default)
   {
-    revision_ = Math.Max(revision_,
-                         revision);
-    return Task.CompletedTask;
+    lock (lock_)
+    {
+      return Task.FromResult(revision_);
+    }
   }
 
   /// <inheritdoc />
-  public async Task<IAuthorizationLock> LockAsync(CancellationToken cancellationToken = default)
+  public Task<long> GetGenerationAsync(CancellationToken cancellationToken = default)
   {
-    await lock_.WaitAsync(cancellationToken)
-               .ConfigureAwait(false);
-    return new Release(lock_);
-  }
-
-  /// <inheritdoc />
-  public Task<AuthorizationGeneration> GetGenerationAsync(CancellationToken cancellationToken = default)
-  {
-    lock (generationLock_)
+    lock (lock_)
     {
       return Task.FromResult(generation_);
     }
   }
 
   /// <inheritdoc />
-  public Task<long> BeginChangeAsync(CancellationToken cancellationToken = default)
+  public Task<AuthorizationSnapshot> ReadAsync(CancellationToken cancellationToken = default)
   {
-    lock (generationLock_)
+    lock (lock_)
     {
-      generation_ = generation_ with
-                    {
-                      Begun = generation_.Begun + 1,
-                    };
-      return Task.FromResult(generation_.Begun);
+      return Task.FromResult(new AuthorizationSnapshot(generation_,
+                                                       sets_.Values.ToList(),
+                                                       grants_.Values.ToList()));
     }
   }
 
   /// <inheritdoc />
-  public Task EndChangeAsync(long              generation,
-                             CancellationToken cancellationToken = default)
+  public Task<long?> ApplyAsync(AuthorizationChange change,
+                                CancellationToken   cancellationToken = default)
   {
-    lock (generationLock_)
+    lock (lock_)
     {
-      if (generation_.Begun == generation)
+      if (revision_ > change.Revision)
       {
-        generation_ = generation_ with
-                      {
-                        Ended = generation,
-                      };
+        return Task.FromResult<long?>(null);
       }
-    }
 
-    return Task.CompletedTask;
-  }
+      // Checked before anything is written, so that a refused change leaves nothing written
+      foreach (var set in change.SetChanges)
+      {
+        if (versions_.TryGetValue((set.Name, set.Version),
+                                  out var stored) && !stored.SameAs(set))
+        {
+          throw new PermissionSetVersionAlreadyExistsException($"Permission set {set.Name}@{set.Version} is already stored with other permissions");
+        }
+      }
 
-  private sealed class Release : IAuthorizationLock
-  {
-    private SemaphoreSlim? semaphore_;
+      revision_ = change.Revision;
 
-    public Release(SemaphoreSlim semaphore)
-      => semaphore_ = semaphore;
+      foreach (var grant in change.GrantDeletions)
+      {
+        grants_.Remove(grant);
+      }
 
-    // Held until released
-    public CancellationToken Lost
-      => CancellationToken.None;
+      foreach (var set in change.SetChanges)
+      {
+        versions_.TryAdd((set.Name, set.Version),
+                         set);
+        sets_[set.Name] = set;
+      }
 
-    public ValueTask DisposeAsync()
-    {
-      Interlocked.Exchange(ref semaphore_,
-                           null)
-                 ?.Release();
-      return ValueTask.CompletedTask;
+      foreach (var set in change.SetDeletions)
+      {
+        sets_.Remove(set);
+      }
+
+      foreach (var grant in change.GrantCreations)
+      {
+        grants_[grant.GrantId] = grant;
+      }
+
+      return Task.FromResult<long?>(++generation_);
     }
   }
 }
