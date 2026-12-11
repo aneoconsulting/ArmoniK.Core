@@ -10,8 +10,8 @@ source of truth.
 - Optional TLS; mutual TLS when a client certificate authority is configured. No per-operation
   authorization. An optional second listener (`health_listen`), always cleartext, serves only
   `/v1/health` and `/metrics`, for probes and scrapers that cannot present a client certificate.
-- A connection that sends no complete request within 10 s of being accepted (TLS handshake
-  included) is closed.
+- A connection whose first request headers have not arrived within 10 s of being accepted (TLS
+  handshake included) is closed. A request under way by then, such as a long poll, runs to its end.
 - Bodies in `application/json`, UTF-8. Body sizes are capped by `max_body_bytes` (64 KiB by default).
 - Every response carries the **`X-Broker-Epoch`** header: an unsigned 32-bit integer in decimal, drawn
   at random at startup. A change means that the content of the queue was lost.

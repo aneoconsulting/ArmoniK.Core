@@ -917,7 +917,7 @@ impl PartitionState {
             let _ = reply.send(Vec::new());
             return;
         }
-        let deadline_ms = now + wait_ms.min(self.cfg.max_wait_ms);
+        let deadline_ms = now.saturating_add(wait_ms.min(self.cfg.max_wait_ms));
         let waiter = Waiter {
             node,
             max: max.clamp(1, self.cfg.max_pull),
@@ -1104,7 +1104,10 @@ impl PartitionState {
         // a node per pod, the table would otherwise grow with every pod ever created. A
         // sleeping pull holds the index of its node until its deadline, at most `max_wait_ms`
         // after the node last pulled, hence the floor.
-        let forget = self.cfg.node_forget_ms.max(self.cfg.max_wait_ms + SWEEP_MS);
+        let forget = self
+            .cfg
+            .node_forget_ms
+            .max(self.cfg.max_wait_ms.saturating_add(SWEEP_MS));
         for i in 0..self.nodes.len() {
             let n = &mut self.nodes[i];
             if !n.freed && n.in_flight == 0 && n.last_used_ms.saturating_add(forget) <= now {
