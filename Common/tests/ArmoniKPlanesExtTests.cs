@@ -23,7 +23,7 @@ using System.Threading.Tasks;
 
 using ArmoniK.Core.Adapters.Memory;
 using ArmoniK.Core.Base;
-using ArmoniK.Core.Common.Auth;
+using ArmoniK.Core.Common.Enforcement;
 using ArmoniK.Core.Common.gRPC.Services;
 using ArmoniK.Core.Common.Injection;
 using ArmoniK.Core.Common.Pollster;
@@ -90,13 +90,15 @@ public class ArmoniKPlanesExtTests
     return builder;
   }
 
-  [Test]
-  public async Task ControlPlaneShouldResolveItsServices()
+  [TestCase("None")]
+  [TestCase("Xfcc")]
+  public async Task ControlPlaneShouldResolveItsServices(string authentication)
   {
     var builder = CreateBuilder();
+    builder.Configuration["Authorization:Authentication"] = authentication;
     builder.Services.AddArmoniKControlPlane(builder.Configuration)
-           .AddClientSubmitterAuthServices(builder.Configuration,
-                                           out _);
+           .AddArmoniKAuthorization(builder.Configuration,
+                                    NullLogger.Instance);
 
     await using var app   = builder.Build();
     using var       scope = app.Services.CreateScope();
