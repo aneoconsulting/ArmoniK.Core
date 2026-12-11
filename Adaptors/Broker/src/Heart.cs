@@ -99,7 +99,8 @@ public class Heart
                                                  {
                                                    var delayTask = Task.Delay(beatPeriod_,
                                                                               stoppedHeartCts_.Token);
-                                                   await pulse_(cancellationToken_)
+                                                   // Stopping cancels a beat under way rather than waiting for it.
+                                                   await pulse_(stoppedHeartCts_.Token)
                                                      .ConfigureAwait(false);
 
                                                    await delayTask.ConfigureAwait(false);

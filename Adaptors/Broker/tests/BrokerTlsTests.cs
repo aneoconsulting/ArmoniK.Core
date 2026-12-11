@@ -207,7 +207,7 @@ public class BrokerTlsTests
                      ["Broker:CaFile"] = Path.Combine(dir_!,
                                                       "ca.pem"),
                      ["Broker:AllowHostMismatch"] = allowHostMismatch.ToString(),
-                     // A rejected certificate is final: it must fail well before this duration.
+                     // A rejected server certificate is final: it must fail well before this duration.
                      ["Broker:MaxRetryDuration"] = maxRetryDuration,
                    };
     if (client is var (cert, key))
@@ -278,10 +278,18 @@ public class BrokerTlsTests
 
   [Test]
   public async Task MutualTlsRejectsAClientWithoutCertificate()
-    => Assert.That(await Healthy(await StartServer("localhost",
-                                                   true),
-                                 maxRetryDuration: "00:00:03"),
-                   Is.False);
+  {
+    var port = await StartServer("localhost",
+                                 true);
+    var watch = Stopwatch.StartNew();
+    Assert.That(await Healthy(port,
+                              maxRetryDuration: "00:00:03"),
+                Is.False);
+    // TLS 1.3 reports the refusal after the handshake, as a failed read the client cannot tell apart from a
+    // network failure: it is retried until MaxRetryDuration, unlike a refused server certificate.
+    Assert.That(watch.Elapsed,
+                Is.GreaterThanOrEqualTo(TimeSpan.FromSeconds(2.9)));
+  }
 
   [Test]
   public async Task TheHealthListenerAnswersInCleartextBehindMutualTls()

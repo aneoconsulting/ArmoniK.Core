@@ -59,6 +59,12 @@ internal sealed class BrokerClient : IAsyncDisposable
   private readonly Version                 version_;
   private          long                    epoch_ = -1;
 
+  /// <summary>
+  ///   <see cref="Environment.TickCount64" /> of the first pull of the current run of pulls that did not reach
+  ///   the broker, 0 when the last one did.
+  /// </summary>
+  private long unreachableSinceMs_;
+
   public BrokerClient(Broker                options,
                       IHttpClientFactory    httpClientFactory,
                       ILogger<BrokerClient> logger)
@@ -201,7 +207,10 @@ internal sealed class BrokerClient : IAsyncDisposable
   /// <summary>
   ///   Long polls messages, with the duration of their lease. A transient failure (overload, restart,
   ///   network, timeout) is logged and returns nothing after a pause, so that a restart of the broker does
-  ///   not stop the Pollster; any other failure (configuration, protocol) is thrown.
+  ///   not stop the Pollster; any other failure (configuration, protocol) is thrown. Pulls that have not
+  ///   reached the broker for <see cref="Broker.MaxRetryDuration" /> throw too, so that the Pollster stops
+  ///   on an endpoint that does not resolve or a refused client certificate instead of idling while healthy:
+  ///   neither can be told apart from a network failure.
   /// </summary>
   public async Task<(TimeSpan Lease, IReadOnlyList<PulledMessage> Messages)> PullAsync(string            partition,
                                                                                        int               max,
@@ -217,6 +226,8 @@ internal sealed class BrokerClient : IAsyncDisposable
                                                options_.PullWait + options_.RequestTimeout,
                                                cancellationToken)
                    .ConfigureAwait(false);
+      Interlocked.Exchange(ref unreachableSinceMs_,
+                           0);
       return body is null
                ? (TimeSpan.Zero, [])
                : (TimeSpan.FromMilliseconds(body.LeaseMs), body.Messages);
@@ -225,26 +236,59 @@ internal sealed class BrokerClient : IAsyncDisposable
     {
       throw;
     }
-    catch (Exception e) when (IsTransient(e))
+    catch (HttpRequestException e) when (e.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
     {
-      logger_.LogWarning(e,
-                         "Broker pull failed on partition {PartitionId}, retrying later",
-                         partition);
-      // Jittered, so that the agents do not all come back at once when the broker restarts.
-      await Task.Delay(TimeSpan.FromSeconds(0.5 + Random.Shared.NextDouble()),
-                       cancellationToken)
-                .ConfigureAwait(false);
-      return (TimeSpan.Zero, []);
+      // Answered: the broker is reachable, only busy or restarting.
+      Interlocked.Exchange(ref unreachableSinceMs_,
+                           0);
+      return await AfterTransientFailure(e,
+                                         partition,
+                                         cancellationToken)
+               .ConfigureAwait(false);
+    }
+    catch (Exception e) when (IsUnreachable(e))
+    {
+      var now = Environment.TickCount64;
+      Interlocked.CompareExchange(ref unreachableSinceMs_,
+                                  now,
+                                  0);
+      if (now - Interlocked.Read(ref unreachableSinceMs_) >= (long)options_.MaxRetryDuration.TotalMilliseconds)
+      {
+        logger_.LogError(e,
+                         "Broker at {Endpoint} unreachable for {Duration}, giving up",
+                         options_.Endpoint,
+                         options_.MaxRetryDuration);
+        throw;
+      }
+
+      return await AfterTransientFailure(e,
+                                         partition,
+                                         cancellationToken)
+               .ConfigureAwait(false);
     }
   }
 
-  private static bool IsTransient(Exception e)
+  private async Task<(TimeSpan Lease, IReadOnlyList<PulledMessage> Messages)> AfterTransientFailure(Exception         e,
+                                                                                                    string            partition,
+                                                                                                    CancellationToken cancellationToken)
+  {
+    logger_.LogWarning(e,
+                       "Broker pull failed on partition {PartitionId}, retrying later",
+                       partition);
+    // Jittered, so that the agents do not all come back at once when the broker restarts.
+    await Task.Delay(TimeSpan.FromSeconds(0.5 + Random.Shared.NextDouble()),
+                     cancellationToken)
+              .ConfigureAwait(false);
+    return (TimeSpan.Zero, []);
+  }
+
+  /// <summary>
+  ///   A failure to reach the broker, or to read its answer; 429 and 503, which the broker answered, are handled
+  ///   before.
+  /// </summary>
+  private static bool IsUnreachable(Exception e)
     => e switch
        {
-         HttpRequestException
-         {
-           StatusCode: HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable,
-         } => true,
          HttpRequestException
          {
            StatusCode: null,

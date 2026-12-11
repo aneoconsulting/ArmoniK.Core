@@ -47,11 +47,20 @@ public class BrokerRetryTests
   }
 
   [TearDown]
-  public void TearDown()
-    => listener_?.Close();
+  public async Task TearDown()
+  {
+    listener_?.Close();
+    foreach (var provider in providers_)
+    {
+      await provider.DisposeAsync();
+    }
 
-  private HttpListener? listener_;
-  private int           port_;
+    providers_.Clear();
+  }
+
+  private readonly List<ServiceProvider> providers_ = [];
+  private          HttpListener?         listener_;
+  private          int                   port_;
 
   /// <summary>
   ///   Answers the enqueue requests with the given statuses in turn, and records when each one arrived.
@@ -140,7 +149,9 @@ public class BrokerRetryTests
     new QueueBuilder().Build(services,
                              configuration,
                              NullLogger.Instance);
-    return services.BuildServiceProvider();
+    var provider = services.BuildServiceProvider();
+    providers_.Add(provider);
+    return provider;
   }
 
   private IPushQueueStorage BuildPush(IDictionary<string, string?>? overrides = null)
@@ -256,16 +267,50 @@ public class BrokerRetryTests
   }
 
   [Test]
-  public async Task PullTreatsAnUnresolvableHostAsTransient()
+  public async Task PullGivesUpOnAnUnresolvableHostAfterMaxRetryDuration()
   {
     // .invalid never resolves (RFC 6761); in Kubernetes, a service name may not resolve yet.
     var pull = BuildPull(new Dictionary<string, string?>
                          {
-                           ["Broker:Endpoint"] = "http://broker.invalid:8080",
+                           ["Broker:Endpoint"]         = "http://broker.invalid:8080",
+                           ["Broker:MaxRetryDuration"] = "00:00:02",
                          });
+    var watch = Stopwatch.StartNew();
     Assert.That(await Pull(pull)
                   .WaitAsync(TimeSpan.FromSeconds(15)),
-                Is.Zero);
+                Is.Zero,
+                "retried as a network failure first");
+    var e = Assert.CatchAsync<HttpRequestException>(async () =>
+                                                    {
+                                                      while (watch.Elapsed < TimeSpan.FromSeconds(10))
+                                                      {
+                                                        await Pull(pull)
+                                                          .WaitAsync(TimeSpan.FromSeconds(15));
+                                                      }
+                                                    });
+    Assert.That(e!.HttpRequestError,
+                Is.EqualTo(HttpRequestError.NameResolutionError));
+    Assert.That(watch.Elapsed,
+                Is.GreaterThanOrEqualTo(TimeSpan.FromSeconds(1.9))
+                  .And.LessThan(TimeSpan.FromSeconds(10)));
+  }
+
+  [Test]
+  public async Task PullKeepsAbsorbingABrokerThatAnswers503()
+  {
+    var pull = BuildPull(new Dictionary<string, string?>
+                         {
+                           ["Broker:MaxRetryDuration"] = "00:00:01",
+                         });
+    _ = ServeForever(HttpStatusCode.ServiceUnavailable);
+    var watch = Stopwatch.StartNew();
+    while (watch.Elapsed < TimeSpan.FromSeconds(3))
+    {
+      Assert.That(await Pull(pull)
+                    .WaitAsync(TimeSpan.FromSeconds(15)),
+                  Is.Zero,
+                  "a broker that answers is reachable, however long it stays busy");
+    }
   }
 
   [Test]
