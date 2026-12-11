@@ -128,6 +128,16 @@ jobs:
         MONITOR_PREFIX="monitor/build/" tools/monitor.sh \
           dotnet build
 
+    - name: Restore PostgreSQL binaries
+      id: pg-cache
+      if: matrix.projects == 'Adaptors/PostgreSQL/tests'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        # Archive that MysticMind.PostgresEmbed downloads from Maven Central, which rate-limits CI runners (HTTP 429).
+        # Its name carries the PostgreSQL version set in PostgresDatabaseProvider.cs, hence the key.
+        path: ~/.local/share/armonik-pg-embed/pg_embed/binaries
+        key: pg-embed-${{ runner.os }}-${{ hashFiles('Adaptors/PostgreSQL/tests/PostgresDatabaseProvider.cs') }}
+
     - name: Run tests
       run: |
           EphemeralMongo__BinaryDirectory=/usr/bin MONITOR_PREFIX="monitor/test/" MONITOR_CD=${{ matrix.projects }} tools/monitor.sh \
@@ -141,6 +151,24 @@ jobs:
         path: ${{ matrix.projects }}/TestResults/test-results.trx
         reporter: dotnet-trx
         only-summary: ${{ env.REPOSITORY != github.repository }}
+
+    - name: Check PostgreSQL binaries
+      id: pg-archive
+      if: ${{ !cancelled() && matrix.projects == 'Adaptors/PostgreSQL/tests' && steps.pg-cache.outputs.cache-hit != 'true' }}
+      shell: bash
+      # A cache key cannot be overwritten: save only once the archive the tests look for is there.
+      run: |
+        if ls ~/.local/share/armonik-pg-embed/pg_embed/binaries/*.txz > /dev/null 2>&1; then
+          echo "found=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Save PostgreSQL binaries
+      if: ${{ !cancelled() && steps.pg-archive.outputs.found == 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ~/.local/share/armonik-pg-embed/pg_embed/binaries
+        key: ${{ steps.pg-cache.outputs.cache-primary-key }}
+
     - name: Upload monitor profile
       if: ${{ always() && env.REPOSITORY == github.repository }}
       env:
@@ -276,6 +304,16 @@ jobs:
     - name: Dotnet Build
       run: dotnet build
 
+    - name: Restore PostgreSQL binaries
+      id: pg-cache
+      if: matrix.projects == 'Adaptors/PostgreSQL/tests'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        # Archive that MysticMind.PostgresEmbed downloads from Maven Central, which rate-limits CI runners (HTTP 429).
+        # Its name carries the PostgreSQL version set in PostgresDatabaseProvider.cs, hence the key.
+        path: ~/AppData/Local/armonik-pg-embed/pg_embed/binaries
+        key: pg-embed-${{ runner.os }}-${{ hashFiles('Adaptors/PostgreSQL/tests/PostgresDatabaseProvider.cs') }}
+
     - name: Run tests
       run: |
         cd ${{ matrix.projects }}
@@ -289,6 +327,23 @@ jobs:
         path: ${{ matrix.projects }}/TestResults/test-results.trx
         reporter: dotnet-trx
         only-summary: ${{ env.REPOSITORY != github.repository }}
+
+    - name: Check PostgreSQL binaries
+      id: pg-archive
+      if: ${{ !cancelled() && matrix.projects == 'Adaptors/PostgreSQL/tests' && steps.pg-cache.outputs.cache-hit != 'true' }}
+      shell: bash
+      # A cache key cannot be overwritten: save only once the archive the tests look for is there.
+      run: |
+        if ls ~/AppData/Local/armonik-pg-embed/pg_embed/binaries/*.txz > /dev/null 2>&1; then
+          echo "found=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Save PostgreSQL binaries
+      if: ${{ !cancelled() && steps.pg-archive.outputs.found == 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ~/AppData/Local/armonik-pg-embed/pg_embed/binaries
+        key: ${{ steps.pg-cache.outputs.cache-primary-key }}
 
   buildProjects:
     runs-on: ubuntu-latest
