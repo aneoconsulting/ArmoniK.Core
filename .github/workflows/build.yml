@@ -134,9 +134,10 @@ jobs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         # Archive that MysticMind.PostgresEmbed downloads from Maven Central, which rate-limits CI runners (HTTP 429).
-        # Its name carries the PostgreSQL version set in PostgresDatabaseProvider.cs, hence the key.
-        path: ~/.local/share/armonik-pg-embed/pg_embed/binaries
-        key: pg-embed-${{ runner.os }}-${{ hashFiles('Adaptors/PostgreSQL/tests/PostgresDatabaseProvider.cs') }}
+        # Its name and folder depend on the PostgreSQL version set in PostgresDatabaseProvider.cs and on the library
+        # version set in the csproj, hence the key.
+        path: ~/.local/share/armonik-pg-embed/pg_embed/binaries/*.txz
+        key: pg-embed-${{ runner.os }}-${{ hashFiles('Adaptors/PostgreSQL/tests/PostgresDatabaseProvider.cs', 'Adaptors/PostgreSQL/tests/ArmoniK.Core.Adapters.PostgreSQL.Tests.csproj') }}
 
     - name: Run tests
       run: |
@@ -160,13 +161,15 @@ jobs:
       run: |
         if ls ~/.local/share/armonik-pg-embed/pg_embed/binaries/*.txz > /dev/null 2>&1; then
           echo "found=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning::No PostgreSQL archive under ~/.local/share/armonik-pg-embed/pg_embed/binaries, nothing cached"
         fi
 
     - name: Save PostgreSQL binaries
       if: ${{ !cancelled() && steps.pg-archive.outputs.found == 'true' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
-        path: ~/.local/share/armonik-pg-embed/pg_embed/binaries
+        path: ~/.local/share/armonik-pg-embed/pg_embed/binaries/*.txz
         key: ${{ steps.pg-cache.outputs.cache-primary-key }}
 
     - name: Upload monitor profile
@@ -310,9 +313,10 @@ jobs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         # Archive that MysticMind.PostgresEmbed downloads from Maven Central, which rate-limits CI runners (HTTP 429).
-        # Its name carries the PostgreSQL version set in PostgresDatabaseProvider.cs, hence the key.
-        path: ~/AppData/Local/armonik-pg-embed/pg_embed/binaries
-        key: pg-embed-${{ runner.os }}-${{ hashFiles('Adaptors/PostgreSQL/tests/PostgresDatabaseProvider.cs') }}
+        # Its name and folder depend on the PostgreSQL version set in PostgresDatabaseProvider.cs and on the library
+        # version set in the csproj, hence the key.
+        path: ~/AppData/Local/armonik-pg-embed/pg_embed/binaries/*.txz
+        key: pg-embed-${{ runner.os }}-${{ hashFiles('Adaptors/PostgreSQL/tests/PostgresDatabaseProvider.cs', 'Adaptors/PostgreSQL/tests/ArmoniK.Core.Adapters.PostgreSQL.Tests.csproj') }}
 
     - name: Run tests
       run: |
@@ -336,13 +340,15 @@ jobs:
       run: |
         if ls ~/AppData/Local/armonik-pg-embed/pg_embed/binaries/*.txz > /dev/null 2>&1; then
           echo "found=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning::No PostgreSQL archive under ~/AppData/Local/armonik-pg-embed/pg_embed/binaries, nothing cached"
         fi
 
     - name: Save PostgreSQL binaries
       if: ${{ !cancelled() && steps.pg-archive.outputs.found == 'true' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
-        path: ~/AppData/Local/armonik-pg-embed/pg_embed/binaries
+        path: ~/AppData/Local/armonik-pg-embed/pg_embed/binaries/*.txz
         key: ${{ steps.pg-cache.outputs.cache-primary-key }}
 
   buildProjects:
