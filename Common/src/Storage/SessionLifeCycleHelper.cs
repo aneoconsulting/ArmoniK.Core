@@ -105,15 +105,14 @@ public static class SessionLifeCycleHelper
   /// <param name="partitionIds">Partitions declared by the request</param>
   /// <param name="defaultPartition">Default partition of the deployment</param>
   /// <returns>The partitions, without duplicates</returns>
-  public static IReadOnlyList<string> EffectivePartitions(IEnumerable<string> partitionIds,
-                                                          string              defaultPartition)
+  public static IReadOnlySet<string> EffectivePartitions(IEnumerable<string> partitionIds,
+                                                         string              defaultPartition)
   {
-    var partitions = partitionIds.ToList();
+    var partitions = partitionIds.ToHashSet();
 
     return DeclaresNoPartition(partitions)
              ? [defaultPartition]
-             : partitions.Distinct()
-                         .ToList();
+             : partitions;
   }
 
   /// <summary>
@@ -135,5 +134,5 @@ public static class SessionLifeCycleHelper
   /// <param name="partitionIds">Partitions declared by the request</param>
   /// <returns>Whether no partition is declared</returns>
   private static bool DeclaresNoPartition(ICollection<string> partitionIds)
-    => partitionIds.Count == 0 || (partitionIds.Count == 1 && string.IsNullOrEmpty(partitionIds.Single()));
+    => partitionIds.All(string.IsNullOrEmpty);
 }
