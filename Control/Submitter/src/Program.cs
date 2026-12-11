@@ -28,8 +28,6 @@ using ArmoniK.Core.Base;
 using ArmoniK.Core.Base.DataStructures;
 using ArmoniK.Core.Common.DynamicLoading;
 using ArmoniK.Core.Common.Enforcement;
-using ArmoniK.Core.Common.gRPC;
-using ArmoniK.Core.Common.gRPC.Services;
 using ArmoniK.Core.Common.Injection;
 using ArmoniK.Core.Common.Injection.Options;
 using ArmoniK.Core.Common.Meter;
@@ -103,12 +101,6 @@ public static class Program
 
       var authorizationEnabled = builder.Services.AddArmoniKAuthorization(builder.Configuration,
                                                                           logger.GetLogger());
-
-      if (authorizationEnabled)
-      {
-        // After the exception interceptor, so that refusals are reported like other errors
-        builder.Services.AddGrpc(options => options.Interceptors.Add<AuthorizationInterceptor>());
-      }
 
       var otel = builder.Services.AddOpenTelemetry();
       otel.WithMetrics(opts => opts.SetResourceBuilder(ResourceBuilder.CreateDefault()
@@ -236,17 +228,9 @@ public static class Program
 
       if (authorizationEnabled)
       {
-        await app.Services.GetRequiredService<IAuthorizationTable>()
-                 .Init(CancellationToken.None)
+        await app.Services.InitArmoniKAuthorizationAsync(app.Services.GetRequiredService<InitServices>()
+                                                            .InitDatabase)
                  .ConfigureAwait(false);
-
-        if (app.Services.GetRequiredService<InitServices>()
-               .InitDatabase)
-        {
-          await app.Services.GetRequiredService<AuthorizationReconciler>()
-                   .ReconcileAsync(CancellationToken.None)
-                   .ConfigureAwait(false);
-        }
       }
 
       if (app.Services.GetRequiredService<InitServices>()

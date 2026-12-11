@@ -18,11 +18,15 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using ArmoniK.Core.Authorization;
 using ArmoniK.Core.Common.Injection.Options;
+using ArmoniK.Core.Common.Storage;
 using ArmoniK.Core.Utils;
+
+using Grpc.AspNetCore.Server;
 
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Configuration;
@@ -77,7 +81,16 @@ public static class ServiceCollectionExt
   /// <param name="services">Collection of services</param>
   /// <param name="configuration">Configuration of the application</param>
   /// <param name="logger">Logger warning about the settings of methods that are not selected</param>
-  /// <returns>Whether authorization is enabled, in which case <see cref="AuthorizationInterceptor" /> must be added to gRPC</returns>
+  /// <returns>
+  ///   Whether authorization is enabled, in which case the host must call
+  ///   <see cref="CallerAuthenticationMiddlewareExt.UseCallerAuthentication" /> after routing and
+  ///   <see cref="InitArmoniKAuthorizationAsync" /> before serving requests
+  /// </returns>
+  /// <remarks>
+  ///   Called after <see cref="Injection.ArmoniKPlanesExt.AddArmoniKControlPlane" />, so that
+  ///   <see cref="AuthorizationInterceptor" /> runs after the exception interceptor and refusals are reported like other
+  ///   errors.
+  /// </remarks>
   /// <exception cref="InvalidOperationException">The configuration is invalid</exception>
   public static bool AddArmoniKAuthorization(this IServiceCollection services,
                                              IConfiguration          configuration,
@@ -165,6 +178,7 @@ public static class ServiceCollectionExt
             .AddSingleton<AuthorizationEnforcer>()
             .AddSingleton<AuthorizationInterceptor>();
     services.AddSingletonWithHealthCheck<CallerResolver>(nameof(CallerResolver));
+    services.Configure<GrpcServiceOptions>(grpc => grpc.Interceptors.Add<AuthorizationInterceptor>());
 
     if (!options.Authentication.HasFlag(CallerAuthentication.Token))
     {
@@ -183,6 +197,31 @@ public static class ServiceCollectionExt
     }
 
     return true;
+  }
+
+  /// <summary>
+  ///   Initialize the storage of the grants, then write the grants of the configuration into it
+  /// </summary>
+  /// <param name="services">Services of the host</param>
+  /// <param name="reconcile">Whether the grants of the configuration are written into the storage</param>
+  /// <param name="cancellationToken">Token used to cancel the initialization</param>
+  /// <returns>
+  ///   Task representing the asynchronous execution of the method
+  /// </returns>
+  public static async Task InitArmoniKAuthorizationAsync(this IServiceProvider services,
+                                                         bool                  reconcile,
+                                                         CancellationToken     cancellationToken = default)
+  {
+    await services.GetRequiredService<IAuthorizationTable>()
+                  .Init(cancellationToken)
+                  .ConfigureAwait(false);
+
+    if (reconcile)
+    {
+      await services.GetRequiredService<AuthorizationReconciler>()
+                    .ReconcileAsync(cancellationToken)
+                    .ConfigureAwait(false);
+    }
   }
 
   /// <summary>

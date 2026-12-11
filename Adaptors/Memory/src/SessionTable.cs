@@ -197,5 +197,8 @@ public class SessionTable : ISessionTable
        {
          PartitionIds = sessionData.PartitionIds.ToList(),
          Options = sessionData.Options.Copy(),
+         CreatedUnder = sessionData.CreatedUnder.ToList(),
+         SharedWith = sessionData.SharedWith.ToList(),
+         DelegatedTo = sessionData.DelegatedTo.ToList(),
        };
 }
