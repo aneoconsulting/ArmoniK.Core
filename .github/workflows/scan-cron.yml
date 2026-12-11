@@ -48,7 +48,7 @@ jobs:
         persist-credentials: false
 
     - name: Install trivy
-      uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
+      uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2
       with:
         tool: trivy
         fallback: none
@@ -97,6 +97,6 @@ jobs:
         merge-multiple: true
         path: sarif
 
-    - uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+    - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
       with:
         sarif_file: sarif
