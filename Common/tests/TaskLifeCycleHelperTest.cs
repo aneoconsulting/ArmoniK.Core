@@ -20,12 +20,15 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using System.Linq.Expressions;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-using ArmoniK.Api.gRPC.V1;
 using ArmoniK.Core.Base;
+using ArmoniK.Core.Base.DataStructures;
 using ArmoniK.Core.Common.Exceptions;
 using ArmoniK.Core.Common.gRPC.Convertors;
 using ArmoniK.Core.Common.gRPC.Services;
@@ -36,12 +39,16 @@ using ArmoniK.Utils;
 using Google.Protobuf.WellKnownTypes;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging.Abstractions;
+
+using Moq;
 
 using NUnit.Framework;
 
 using ResultStatus = ArmoniK.Core.Common.Storage.ResultStatus;
 using SessionStatus = ArmoniK.Core.Common.Storage.SessionStatus;
+using TaskOptions = ArmoniK.Api.gRPC.V1.TaskOptions;
 using TaskRequest = ArmoniK.Core.Common.gRPC.Services.TaskRequest;
 using TaskStatus = ArmoniK.Core.Common.Storage.TaskStatus;
 using Type = System.Type;
@@ -300,8 +307,10 @@ public class TaskLifeCycleHelperTest
 
     await TaskLifeCycleHelper.ResumeAsync(holder.TaskTable,
                                           holder.SessionTable,
+                                          holder.ResultTable,
                                           holder.PushQueueStorage,
-                                          holder.Session)
+                                          holder.Session,
+                                          NullLogger.Instance)
                              .ConfigureAwait(false);
 
     session = await holder.SessionTable.GetSessionAsync(holder.Session)
@@ -313,6 +322,353 @@ public class TaskLifeCycleHelperTest
                 Is.EqualTo(1));
   }
 
+
+  /// <summary>
+  ///   Queue that asks for the data dependencies, to check what Core sends it.
+  /// </summary>
+  private sealed class DependencyAwareQueue : IPushQueueStorage
+  {
+    public readonly List<MessageData> Messages = new();
+
+    public bool UsesDataDependencies
+      => true;
+
+    public int MaxPriority
+      => 10;
+
+    public Task PushMessagesAsync(IEnumerable<MessageData> messages,
+                                  string                   partitionId,
+                                  CancellationToken        cancellationToken = default)
+    {
+      Messages.AddRange(messages);
+      return Task.CompletedTask;
+    }
+
+    public Task<HealthCheckResult> Check(HealthCheckTag tag)
+      => Task.FromResult(HealthCheckResult.Healthy());
+
+    public Task Init(CancellationToken cancellationToken)
+      => Task.CompletedTask;
+  }
+
+  [Test]
+  public async Task ResumeAttachesDataDependenciesWhenTheQueueAsks()
+  {
+    using var holder = new Holder();
+
+    await TaskLifeCycleHelper.PauseAsync(holder.TaskTable,
+                                         holder.SessionTable,
+                                         holder.Session)
+                             .ConfigureAwait(false);
+
+    var queue = new DependencyAwareQueue();
+    await TaskLifeCycleHelper.ResumeAsync(holder.TaskTable,
+                                          holder.SessionTable,
+                                          holder.ResultTable,
+                                          queue,
+                                          holder.Session,
+                                          NullLogger.Instance)
+                             .ConfigureAwait(false);
+
+    Assert.That(queue.Messages,
+                Is.Not.Empty);
+    foreach (var message in queue.Messages)
+    {
+      var task = await holder.TaskTable.ReadTaskAsync(message.TaskId,
+                                                      data => new
+                                                              {
+                                                                data.PayloadId,
+                                                                data.DataDependencies,
+                                                              })
+                             .ConfigureAwait(false);
+      var expected = task.DataDependencies.Append(task.PayloadId)
+                         .ToList();
+      var sizes = await holder.ResultTable.GetResults(result => expected.Contains(result.ResultId),
+                                                      result => new
+                                                                {
+                                                                  result.ResultId,
+                                                                  result.Size,
+                                                                })
+                              .ToDictionaryAsync(r => r.ResultId,
+                                                 r => r.Size)
+                              .ConfigureAwait(false);
+
+      Assert.That(message.Dependencies,
+                  Is.EquivalentTo(expected.Select(id => (id, sizes[id]))),
+                  $"dependencies of {message.TaskId}, payload included, with their sizes");
+      Assert.That(sizes[task.PayloadId],
+                  Is.GreaterThan(0));
+    }
+  }
+
+  /// <summary>
+  ///   Forwards to a result table and counts the calls to <see cref="IResultTable.GetResults{T}" />.
+  /// </summary>
+  public class CountingResultTable : DispatchProxy
+  {
+    public int           GetResultsCalls;
+    public IResultTable? Inner;
+
+    public static (IResultTable Table, CountingResultTable Counter) Wrap(IResultTable inner)
+    {
+      var table   = Create<IResultTable, CountingResultTable>();
+      var counter = (CountingResultTable)table;
+      counter.Inner = inner;
+      return (table, counter);
+    }
+
+    protected override object? Invoke(MethodInfo? targetMethod,
+                                      object?[]?  args)
+    {
+      if (targetMethod!.Name == nameof(IResultTable.GetResults))
+      {
+        Interlocked.Increment(ref GetResultsCalls);
+      }
+
+      try
+      {
+        return targetMethod.Invoke(Inner,
+                                   args);
+      }
+      catch (TargetInvocationException e) when (e.InnerException is not null)
+      {
+        ExceptionDispatchInfo.Throw(e.InnerException);
+        throw;
+      }
+    }
+  }
+
+  [Test]
+  public async Task DependencySizesAreReadByChunks()
+  {
+    using var holder = new Holder();
+
+    var readyTasks = await holder.TaskTable.FindTasksAsync(data => data.SessionId == holder.Session,
+                                                           ReadyTask.Selector)
+                                 .ToListAsync()
+                                 .ConfigureAwait(false);
+    var ids = readyTasks.SelectMany(task => task.DataDependencies.Append(task.PayloadId))
+                        .ToHashSet();
+    Assert.That(ids,
+                Has.Count.GreaterThan(1),
+                "the identifiers must span several chunks of one");
+
+    var (counted, counter) = CountingResultTable.Wrap(holder.ResultTable);
+    var messages = await TaskLifeCycleHelper.ToMessagesAsync(counted,
+                                                             new DependencyAwareQueue(),
+                                                             readyTasks,
+                                                             NullLogger.Instance,
+                                                             CancellationToken.None,
+                                                             1)
+                                            .ConfigureAwait(false);
+    Assert.That(counter.GetResultsCalls,
+                Is.EqualTo(ids.Count),
+                "one read per chunk of one identifier");
+
+    var sizes = await holder.ResultTable.GetResults(result => ids.Contains(result.ResultId),
+                                                    result => new
+                                                              {
+                                                                result.ResultId,
+                                                                result.Size,
+                                                              })
+                            .ToDictionaryAsync(r => r.ResultId,
+                                               r => r.Size)
+                            .ConfigureAwait(false);
+    foreach (var (message, task) in messages.Zip(readyTasks))
+    {
+      Assert.That(message.Dependencies,
+                  Is.EquivalentTo(task.DataDependencies.Append(task.PayloadId)
+                                      .Select(id => (id, sizes[id]))),
+                  $"dependencies of {message.TaskId}, with the sizes read across chunks");
+    }
+
+    Assert.That(sizes.Values,
+                Has.Some.GreaterThan(0));
+  }
+
+  /// <summary>
+  ///   Creates a task in a new session whose payload is completed with size 5, and whose data dependency is
+  ///   completed with size 7 when <paramref name="dependencyCompleted" />, created otherwise.
+  /// </summary>
+  private static async Task<(SessionData Session, TaskCreationRequest Task, string Payload, string Dependency)> CreateTaskWithDependency(Holder holder,
+                                                                                                                                         bool   dependencyCompleted)
+  {
+    var sessionId = await SessionLifeCycleHelper.CreateSession(holder.SessionTable,
+                                                               holder.PartitionTable,
+                                                               new List<string>
+                                                               {
+                                                                 Holder.Partition,
+                                                               },
+                                                               holder.Options.ToTaskOptions(),
+                                                               Holder.Partition)
+                                                .ConfigureAwait(false);
+    var session = await holder.SessionTable.GetSessionAsync(sessionId)
+                              .ConfigureAwait(false);
+
+    Result NewResult(string       name,
+                     ResultStatus status,
+                     long         size)
+      => new(sessionId,
+             Guid.NewGuid()
+                 .ToString(),
+             name,
+             "",
+             "",
+             "",
+             status,
+             new List<string>(),
+             DateTime.UtcNow,
+             status == ResultStatus.Completed
+               ? DateTime.UtcNow
+               : null,
+             size,
+             Array.Empty<byte>(),
+             false);
+
+    var payload = NewResult("Payload",
+                            ResultStatus.Completed,
+                            5);
+    var dependency = dependencyCompleted
+                       ? NewResult("Dependency",
+                                   ResultStatus.Completed,
+                                   7)
+                       : NewResult("Dependency",
+                                   ResultStatus.Created,
+                                   0);
+    var output = NewResult("Output",
+                           ResultStatus.Created,
+                           0);
+    await holder.ResultTable.Create([payload, dependency, output])
+                .ConfigureAwait(false);
+
+    var task = new TaskCreationRequest(Guid.NewGuid()
+                                           .ToString(),
+                                       payload.ResultId,
+                                       holder.Options.ToTaskOptions(),
+                                       new List<string>
+                                       {
+                                         output.ResultId,
+                                       },
+                                       new List<string>
+                                       {
+                                         dependency.ResultId,
+                                       });
+    await TaskLifeCycleHelper.CreateTasks(holder.TaskTable,
+                                          holder.ResultTable,
+                                          sessionId,
+                                          sessionId,
+                                          [task],
+                                          NullLogger.Instance)
+                             .ConfigureAwait(false);
+    return (session, task, payload.ResultId, dependency.ResultId);
+  }
+
+  [Test]
+  public async Task FinalizeTaskCreationAttachesDataDependencies()
+  {
+    using var holder = new Holder();
+    var (session, task, payload, dependency) = await CreateTaskWithDependency(holder,
+                                                                              true)
+                                                 .ConfigureAwait(false);
+    var queue = new DependencyAwareQueue();
+
+    await TaskLifeCycleHelper.FinalizeTaskCreation(holder.TaskTable,
+                                                   holder.ResultTable,
+                                                   queue,
+                                                   [task],
+                                                   session,
+                                                   session.SessionId,
+                                                   NullLogger.Instance)
+                             .ConfigureAwait(false);
+
+    Assert.That(queue.Messages.Single()
+                     .Dependencies,
+                Is.EquivalentTo(new[]
+                                {
+                                  (dependency, 7L),
+                                  (payload, 5L),
+                                }));
+  }
+
+  [Test]
+  public async Task ResolveDependenciesAttachesDataDependencies()
+  {
+    using var holder = new Holder();
+    var (session, task, payload, dependency) = await CreateTaskWithDependency(holder,
+                                                                              false)
+                                                 .ConfigureAwait(false);
+    var queue = new DependencyAwareQueue();
+
+    await TaskLifeCycleHelper.FinalizeTaskCreation(holder.TaskTable,
+                                                   holder.ResultTable,
+                                                   queue,
+                                                   [task],
+                                                   session,
+                                                   session.SessionId,
+                                                   NullLogger.Instance)
+                             .ConfigureAwait(false);
+    Assert.That(queue.Messages,
+                Is.Empty,
+                "the task waits for its dependency");
+
+    await holder.ResultTable.CompleteResult(session.SessionId,
+                                            dependency,
+                                            10,
+                                            Encoding.UTF8.GetBytes("dependency"))
+                .ConfigureAwait(false);
+    await TaskLifeCycleHelper.ResolveDependencies(holder.TaskTable,
+                                                  holder.ResultTable,
+                                                  queue,
+                                                  session,
+                                                  [dependency],
+                                                  NullLogger.Instance)
+                             .ConfigureAwait(false);
+
+    Assert.That(queue.Messages.Single()
+                     .Dependencies,
+                Is.EquivalentTo(new[]
+                                {
+                                  (dependency, 10L),
+                                  (payload, 5L),
+                                }));
+  }
+
+  [Test]
+  public async Task MessagesGoWithoutDependenciesWhenTheirSizesCannotBeRead()
+  {
+    using var holder = new Holder();
+
+    var readyTasks = await holder.TaskTable.FindTasksAsync(data => data.SessionId == holder.Session,
+                                                           ReadyTask.Selector)
+                                 .ToListAsync()
+                                 .ConfigureAwait(false);
+    Assert.That(readyTasks,
+                Is.Not.Empty);
+
+    var resultTable = new Mock<IResultTable>();
+    resultTable.Setup(table => table.GetResults(It.IsAny<Expression<Func<Result, bool>>>(),
+                                                It.IsAny<Expression<Func<Result, It.IsAnyType>>>(),
+                                                It.IsAny<CancellationToken>()))
+               .Throws(new TimeoutException("database unreachable"));
+
+    var messages = await TaskLifeCycleHelper.ToMessagesAsync(resultTable.Object,
+                                                             new DependencyAwareQueue(),
+                                                             readyTasks,
+                                                             NullLogger.Instance,
+                                                             CancellationToken.None)
+                                            .ConfigureAwait(false);
+
+    resultTable.Verify(table => table.GetResults(It.IsAny<Expression<Func<Result, bool>>>(),
+                                                 It.IsAny<Expression<Func<Result, It.IsAnyType>>>(),
+                                                 It.IsAny<CancellationToken>()),
+                       Times.Once);
+    Assert.That(messages.Select(message => message.TaskId),
+                Is.EqualTo(readyTasks.Select(task => task.TaskId)),
+                "every task is still enqueued");
+    Assert.That(messages.Select(message => message.Dependencies),
+                Is.All.Null,
+                "a placement hint only: the tasks go without it");
+  }
 
   [Test]
   public async Task TaskSubmissionShouldSucceed()
@@ -1339,8 +1695,10 @@ public class TaskLifeCycleHelperTest
 
     await TaskLifeCycleHelper.ResumeAsync(holder.TaskTable,
                                           holder.SessionTable,
+                                          holder.ResultTable,
                                           holder.PushQueueStorage,
-                                          holder.Session)
+                                          holder.Session,
+                                          NullLogger.Instance)
                              .ConfigureAwait(false);
 
     session = await holder.SessionTable.GetSessionAsync(holder.Session)

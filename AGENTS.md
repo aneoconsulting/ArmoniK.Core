@@ -20,6 +20,7 @@ Adaptors/         Pluggable backends
   Nats/           Queue — NATS JetStream
   SQS/            Queue — AWS SQS
   PubSub/         Queue — Google Pub/Sub
+  Broker/         Queue — ArmoniK Broker (client of the Broker/ server)
   Memory/         Queue — in-memory (testing)
   MongoDB/        Database — MongoDB
   Redis/          Object storage — Redis
@@ -30,6 +31,7 @@ Adaptors/         Pluggable backends
   NullStorage/    Object storage — no-op (testing)
 Compute/          PollingAgent service
 Control/          Submitter and Metrics services
+Broker/           ArmoniK Broker queue server (Rust): fairness between sessions, data affinity
 Tests/            Integration test workers: HtcMock, Bench, Stream, CrashingWorker, Connectivity
 terraform/        Terraform modules for Docker-based deployment (no docker-compose)
 tools/            Helper scripts: deployment, testing, monitoring, DB ops
@@ -61,7 +63,7 @@ just tag=<tag> queue=<q> worker=<w> object=<o> build-deploy   # full build + dep
 just destroy                          # tear down the deployment
 ```
 
-Justfile variables: `tag` (default `0.0.0.0-local`), `queue` (activemq|rabbitmq|artemis|pubsub|nats|sqs), `worker` (htcmock|stream|bench|crashingworker), `object` (redis|seaweedfs|gcs|local|embed|null), `replicas`, `partitions`, `log_level`.
+Justfile variables: `tag` (default `0.0.0.0-local`), `queue` (activemq|rabbitmq|artemis|pubsub|nats|sqs|broker), `worker` (htcmock|stream|bench|crashingworker), `object` (redis|seaweedfs|gcs|local|embed|null), `replicas`, `partitions`, `log_level`.
 
 ## Tests
 
@@ -69,6 +71,14 @@ Justfile variables: `tag` (default `0.0.0.0-local`), `queue` (activemq|rabbitmq|
 dotnet test                           # run all unit tests
 dotnet test Common/tests/             # Common library tests only
 dotnet test Adaptors/<Name>/tests/    # specific adapter tests
+```
+
+The broker server is a Rust project with its own toolchain (`Broker/rust-toolchain.toml`); see `Broker/README.md`:
+
+```bash
+cd Broker && cargo test               # unit, property and protocol tests
+cd Broker && cargo bench              # criterion benchmarks; CI floors in benches/floors.json
+dotnet test Adaptors/Broker/tests/    # adapter tests, against the debug binary (BROKER_BINARY)
 ```
 
 Test categories:
@@ -94,7 +104,7 @@ Shared variables (apply to both `runHtcmock` and `runBench`): `ntasks` (default 
 
 Overridable variables for `runHtcmock`: `htcmock_time` `htcmock_datasize` `htcmock_memsize` `htcmock_levels` `htcmock_fast_compute` `htcmock_low_mem` `htcmock_small_output` `htcmock_purge_data` `htcmock_task_rpc_exception` `htcmock_task_error`
 
-Overridable variables for `runBench`: `bench_duration_ms` `bench_payload_size` `bench_result_size` `bench_batch_size` `bench_max_retries` `bench_download_max_attempts` `bench_degree_of_parallelism` `bench_show_events` `bench_purge_data` `bench_download_results` `bench_exit_after_submission` `bench_pause_session` `bench_max_duration` `bench_priority` `bench_task_rpc_exception` `bench_task_error`
+Overridable variables for `runBench`: `bench_duration_ms` `bench_payload_size` `bench_result_size` `bench_shared_data_count` `bench_shared_data_size` `bench_batch_size` `bench_max_retries` `bench_download_max_attempts` `bench_degree_of_parallelism` `bench_show_events` `bench_purge_data` `bench_download_results` `bench_exit_after_submission` `bench_pause_session` `bench_max_duration` `bench_priority` `bench_task_rpc_exception` `bench_task_error`
 
 Test framework: **NUnit**. Mock library: **Moq**.
 
@@ -146,10 +156,12 @@ just log_level=Verbose build-deploy   # default is "Information"
 ```bash
 just cleanupcode          # formats all staged/modified .cs files (detected from git diff)
 just cleanupcode <file>   # formats specific files
-sh tools/applyformatpatch.sh   # apply formatting patch downloaded from a failed CI run
+sh tools/applyformatpatch.sh   # apply the C# and Rust formatting patches of the last failed CI run
 ```
 
 Internally uses JetBrains `jb cleanupcode --profile="Full Cleanup With Headers"`. CI checks formatting on every PR and uploads a patch artifact when it fails.
+
+Rust code in `Broker/` is formatted with `cargo fmt` and linted with `cargo clippy --all-targets -- -D warnings`; CI checks both.
 
 Pre-commit hooks (`.pre-commit-config.yaml`) enforce: Terraform format, YAML/XML validity, LF line endings, no large files.
 

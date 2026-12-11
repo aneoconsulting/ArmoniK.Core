@@ -29,6 +29,13 @@ namespace ArmoniK.Core.Base;
 public interface IPushQueueStorage : IQueueStorage
 {
   /// <summary>
+  ///   Whether the queue uses <see cref="MessageData.Dependencies" />. Core only reads the sizes of the
+  ///   data dependencies, which costs a database query, when this is true.
+  /// </summary>
+  bool UsesDataDependencies
+    => false;
+
+  /// <summary>
   ///   Puts messages into the queue, handles priorities of messages
   /// </summary>
   /// <param name="messages">Collection of messages</param>
