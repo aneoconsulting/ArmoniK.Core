@@ -21,7 +21,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using ArmoniK.Core.Base.DataStructures;
-using ArmoniK.Core.Common.Exceptions;
 using ArmoniK.Core.Common.Storage;
 
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -32,13 +31,12 @@ namespace ArmoniK.Core.Adapters.Memory;
 /// <remarks>Every access holds one lock, so that a change is written and read whole</remarks>
 public class AuthorizationTable : IAuthorizationTable
 {
-  private readonly Dictionary<string, GrantData>                grants_   = new();
-  private readonly Lock                                         lock_     = new();
-  private readonly Dictionary<string, PermissionSetData>        sets_     = new();
-  private readonly Dictionary<(string, int), PermissionSetData> versions_ = new();
-  private          long                                         generation_;
-  private          bool                                         isInitialized_;
-  private          int                                          revision_;
+  private readonly Dictionary<string, GrantData>         grants_ = new();
+  private readonly Lock                                  lock_   = new();
+  private readonly Dictionary<string, PermissionSetData> sets_   = new();
+  private          long                                  generation_;
+  private          bool                                  isInitialized_;
+  private          int                                   revision_;
 
   /// <inheritdoc />
   public Task<HealthCheckResult> Check(HealthCheckTag tag)
@@ -70,30 +68,6 @@ public class AuthorizationTable : IAuthorizationTable
     {
       return sets_.Values.ToList()
                   .ToAsyncEnumerable();
-    }
-  }
-
-  /// <inheritdoc />
-  public Task<PermissionSetData?> GetPermissionSetVersionAsync(string            name,
-                                                               int               version,
-                                                               CancellationToken cancellationToken = default)
-  {
-    lock (lock_)
-    {
-      return Task.FromResult(versions_.GetValueOrDefault((name, version)));
-    }
-  }
-
-  /// <inheritdoc />
-  public Task<int> GetLatestPermissionSetVersionAsync(string            name,
-                                                      CancellationToken cancellationToken = default)
-  {
-    lock (lock_)
-    {
-      return Task.FromResult(versions_.Keys.Where(key => key.Item1 == name)
-                                      .Select(key => key.Item2)
-                                      .DefaultIfEmpty(0)
-                                      .Max());
     }
   }
 
@@ -137,16 +111,6 @@ public class AuthorizationTable : IAuthorizationTable
         return Task.FromResult<long?>(null);
       }
 
-      // Checked before anything is written, so that a refused change leaves nothing written
-      foreach (var set in change.SetChanges)
-      {
-        if (versions_.TryGetValue((set.Name, set.Version),
-                                  out var stored) && !stored.SameAs(set))
-        {
-          throw new PermissionSetVersionAlreadyExistsException($"Permission set {set.Name}@{set.Version} is already stored with other permissions");
-        }
-      }
-
       revision_ = change.Revision;
 
       foreach (var grant in change.GrantDeletions)
@@ -156,8 +120,6 @@ public class AuthorizationTable : IAuthorizationTable
 
       foreach (var set in change.SetChanges)
       {
-        versions_.TryAdd((set.Name, set.Version),
-                         set);
         sets_[set.Name] = set;
       }
 

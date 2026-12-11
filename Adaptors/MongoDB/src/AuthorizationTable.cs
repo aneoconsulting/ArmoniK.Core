@@ -24,7 +24,6 @@ using System.Threading.Tasks;
 using ArmoniK.Core.Adapters.MongoDB.Common;
 using ArmoniK.Core.Adapters.MongoDB.Table.DataModel.Authorization;
 using ArmoniK.Core.Base.DataStructures;
-using ArmoniK.Core.Common.Exceptions;
 using ArmoniK.Core.Common.Storage;
 using ArmoniK.Core.Utils;
 
@@ -47,28 +46,25 @@ public class AuthorizationTable : IAuthorizationTable
   private const string RevisionId   = "revision";
   private const string GenerationId = "generation";
 
-  private readonly ActivitySource                                                                          activitySource_;
-  private readonly MongoCollectionProvider<GrantData, GrantDataModelMapping>                               grants_;
-  private readonly ILogger<AuthorizationTable>                                                             logger_;
-  private readonly MongoCollectionProvider<PermissionSetData, PermissionSetDataModelMapping>               sets_;
-  private readonly MongoCollectionProvider<AuthorizationStateData, AuthorizationStateDataModelMapping>     state_;
-  private readonly MongoCollectionProvider<PermissionSetVersionData, PermissionSetVersionDataModelMapping> versions_;
-  private          bool                                                                                    isInitialized_;
+  private readonly ActivitySource                                                                      activitySource_;
+  private readonly MongoCollectionProvider<GrantData, GrantDataModelMapping>                           grants_;
+  private readonly ILogger<AuthorizationTable>                                                         logger_;
+  private readonly MongoCollectionProvider<PermissionSetData, PermissionSetDataModelMapping>           sets_;
+  private readonly MongoCollectionProvider<AuthorizationStateData, AuthorizationStateDataModelMapping> state_;
+  private          bool                                                                                isInitialized_;
 
   /// <summary>
   ///   Creates a new AuthorizationTable
   /// </summary>
-  public AuthorizationTable(MongoCollectionProvider<GrantData, GrantDataModelMapping>                               grants,
-                            MongoCollectionProvider<PermissionSetData, PermissionSetDataModelMapping>               sets,
-                            MongoCollectionProvider<PermissionSetVersionData, PermissionSetVersionDataModelMapping> versions,
-                            MongoCollectionProvider<AuthorizationStateData, AuthorizationStateDataModelMapping>     state,
-                            ActivitySource                                                                          activitySource,
-                            ILogger<AuthorizationTable>                                                             logger)
+  public AuthorizationTable(MongoCollectionProvider<GrantData, GrantDataModelMapping>                           grants,
+                            MongoCollectionProvider<PermissionSetData, PermissionSetDataModelMapping>           sets,
+                            MongoCollectionProvider<AuthorizationStateData, AuthorizationStateDataModelMapping> state,
+                            ActivitySource                                                                      activitySource,
+                            ILogger<AuthorizationTable>                                                         logger)
   {
     logger_         = logger;
     grants_         = grants;
     sets_           = sets;
-    versions_       = versions;
     state_          = state;
     activitySource_ = activitySource;
   }
@@ -80,7 +76,6 @@ public class AuthorizationTable : IAuthorizationTable
                                                          $"{nameof(AuthorizationTable)} is not initialized",
                                                          grants_,
                                                          sets_,
-                                                         versions_,
                                                          state_)
                                                 .ConfigureAwait(false);
 
@@ -101,8 +96,6 @@ public class AuthorizationTable : IAuthorizationTable
                  .ConfigureAwait(false);
     await sets_.Init(cancellationToken)
                .ConfigureAwait(false);
-    await versions_.Init(cancellationToken)
-                   .ConfigureAwait(false);
     await state_.Init(cancellationToken)
                 .ConfigureAwait(false);
     isInitialized_ = true;
@@ -126,41 +119,6 @@ public class AuthorizationTable : IAuthorizationTable
                 .FindAsync(FilterDefinition<PermissionSetData>.Empty,
                            cancellationToken: cancellationToken)
                 .ToAsyncEnumerable(cancellationToken);
-  }
-
-  /// <inheritdoc />
-  public async Task<PermissionSetData?> GetPermissionSetVersionAsync(string            name,
-                                                                     int               version,
-                                                                     CancellationToken cancellationToken = default)
-  {
-    using var activity = activitySource_.StartActivity();
-    var id = VersionId(name,
-                       version);
-    var found = await versions_.Get()
-                               .Find(data => data.Id == id)
-                               .FirstOrDefaultAsync(cancellationToken)
-                               .ConfigureAwait(false);
-
-    return found is null
-             ? null
-             : new PermissionSetData(found.Name,
-                                     found.Version,
-                                     found.Permissions,
-                                     found.Origin);
-  }
-
-  /// <inheritdoc />
-  public async Task<int> GetLatestPermissionSetVersionAsync(string            name,
-                                                            CancellationToken cancellationToken = default)
-  {
-    using var activity = activitySource_.StartActivity();
-    var latest = await versions_.Get()
-                                .Find(data => data.Name == name)
-                                .SortByDescending(data => data.Version)
-                                .Limit(1)
-                                .FirstOrDefaultAsync(cancellationToken)
-                                .ConfigureAwait(false);
-    return latest?.Version ?? 0;
   }
 
   /// <inheritdoc />
@@ -335,46 +293,13 @@ public class AuthorizationTable : IAuthorizationTable
 
   private async Task SetPermissionSetAsync(PermissionSetData permissionSet,
                                            CancellationToken cancellationToken)
-  {
-    var id = VersionId(permissionSet.Name,
-                       permissionSet.Version);
-    try
-    {
-      await versions_.Get()
-                     .InsertOneAsync(new PermissionSetVersionData(id,
-                                                                  permissionSet.Name,
-                                                                  permissionSet.Version,
-                                                                  permissionSet.Permissions,
-                                                                  permissionSet.Origin),
-                                     cancellationToken: cancellationToken)
-                     .ConfigureAwait(false);
-    }
-    catch (MongoWriteException e) when (e.WriteError.Category == ServerErrorCategory.DuplicateKey)
-    {
-      // A stored version is never rewritten: written again only with the same content
-      var stored = await GetPermissionSetVersionAsync(permissionSet.Name,
-                                                      permissionSet.Version,
-                                                      cancellationToken)
-                     .ConfigureAwait(false);
-      if (stored is null || !stored.SameAs(permissionSet))
-      {
-        throw new PermissionSetVersionAlreadyExistsException($"Permission set {permissionSet.Name}@{permissionSet.Version} is already stored with other permissions",
-                                                             e);
-      }
-    }
-
-    await sets_.Get()
-               .ReplaceOneAsync(data => data.Name == permissionSet.Name,
-                                permissionSet,
-                                new ReplaceOptions
-                                {
-                                  IsUpsert = true,
-                                },
-                                cancellationToken)
-               .ConfigureAwait(false);
-  }
-
-  private static string VersionId(string name,
-                                  int    version)
-    => $"{name}@{version}";
+    => await sets_.Get()
+                  .ReplaceOneAsync(data => data.Name == permissionSet.Name,
+                                   permissionSet,
+                                   new ReplaceOptions
+                                   {
+                                     IsUpsert = true,
+                                   },
+                                   cancellationToken)
+                  .ConfigureAwait(false);
 }

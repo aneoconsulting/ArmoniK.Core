@@ -54,6 +54,7 @@ public class AuthorizationAudit
   /// <param name="targets">Sessions, partitions or resources the decision was taken on</param>
   /// <param name="grants">Grants that conferred the required permissions, on an allow</param>
   /// <param name="reason">Why the request was refused, or why the decision faulted</param>
+  /// <param name="generation">Generation of the grants and permission sets decided on, null when none was read</param>
   public void Record(string                  service,
                      string                  method,
                      AuthenticatedCaller?    caller,
@@ -61,7 +62,8 @@ public class AuthorizationAudit
                      IEnumerable<Permission> required,
                      IEnumerable<string>     targets,
                      IEnumerable<Grant>      grants,
-                     string?                 reason = null)
+                     string?                 reason     = null,
+                     long?                   generation = null)
   {
     // The details are built only when the audit is written: its category may be filtered out
     if (!logger_.IsEnabled(LogLevel.Information))
@@ -78,13 +80,13 @@ public class AuthorizationAudit
                                    .ToList(),
                            targets.ToList(),
                            reason ?? "",
-                           new AuditDetails(caller?.CredentialKind.ToString() ?? "",
+                           new AuditDetails(generation,
+                                            caller?.CredentialKind.ToString() ?? "",
                                             caller?.Caller.Roles.Select(role => role.Value)
                                                   .ToList() ?? [],
                                             grants.Select(grant => new AuditGrant(grant.Id,
                                                                                   grant.Principal.Value,
                                                                                   grant.PermissionSet.Name,
-                                                                                  grant.PermissionSet.Version,
                                                                                   grant.Condition.IsAlways
                                                                                     ? null
                                                                                     : grant.Condition.ToString()))
@@ -109,7 +111,7 @@ public class AuthorizationAudit
   /// <param name="generation">Generation of the grants and permission sets the change belongs to</param>
   /// <param name="change">What changed: GrantCreated, GrantDeleted, PermissionSetChanged, PermissionSetDeleted</param>
   /// <param name="subject">Grant or permission set changed</param>
-  /// <param name="details">Content of the grant, or old and new versions and contents of the set</param>
+  /// <param name="details">Content of the grant, or old and new contents of the set</param>
   public void RecordChange(string actor,
                            long   generation,
                            string change,
@@ -133,10 +135,10 @@ public class AuthorizationAudit
   private sealed record AuditGrant(string  Id,
                                    string  Principal,
                                    string  PermissionSet,
-                                   int     PermissionSetVersion,
                                    string? Condition);
 
-  private sealed record AuditDetails(string                    CredentialKind,
+  private sealed record AuditDetails(long?                     Generation,
+                                     string                    CredentialKind,
                                      IReadOnlyList<string>     Roles,
                                      IReadOnlyList<AuditGrant> Grants);
 }

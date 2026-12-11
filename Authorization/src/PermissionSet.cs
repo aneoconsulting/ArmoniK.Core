@@ -37,20 +37,16 @@ public sealed class PermissionSet
   ///   Build a permission set
   /// </summary>
   /// <param name="name">Name of the set</param>
-  /// <param name="version">Version of the content of the set</param>
   /// <param name="permissions">Permissions of the set</param>
   public PermissionSet(string                  name,
-                       int                     version,
                        IEnumerable<Permission> permissions)
     : this(name,
-           version,
            permissions.ToHashSet(),
            null)
   {
   }
 
   private PermissionSet(string               name,
-                        int                  version,
                         HashSet<Permission>  permissions,
                         IEnumerable<string>? names)
   {
@@ -61,7 +57,6 @@ public sealed class PermissionSet
     }
 
     Name        = name;
-    Version     = version;
     Permissions = permissions;
     Names = (names ?? permissions.Select(permission => permission.Name)).Distinct()
                                                                         .Order(StringComparer.Ordinal)
@@ -70,9 +65,6 @@ public sealed class PermissionSet
 
   /// <summary>Name of the set</summary>
   public string Name { get; }
-
-  /// <summary>Version of the content of the set</summary>
-  public int Version { get; }
 
   /// <summary>Permissions of the set</summary>
   public IReadOnlySet<Permission> Permissions { get; }
@@ -87,16 +79,13 @@ public sealed class PermissionSet
   ///   Build a permission set from permission names
   /// </summary>
   /// <param name="name">Name of the set</param>
-  /// <param name="version">Version of the content of the set</param>
   /// <param name="permissions">Canonical names of the permissions, or <see cref="Everything" /></param>
   /// <returns>The permission set</returns>
   /// <exception cref="InvalidPermissionSetException">A name is not in the catalogue</exception>
   public static PermissionSet FromNames(string              name,
-                                        int                 version,
                                         IEnumerable<string> permissions)
   {
     var set = FromNames(name,
-                        version,
                         permissions,
                         out var unknown);
 
@@ -118,12 +107,10 @@ public sealed class PermissionSet
   ///   naming it.
   /// </remarks>
   /// <param name="name">Name of the set</param>
-  /// <param name="version">Version of the content of the set</param>
   /// <param name="permissions">Canonical names of the permissions, or <see cref="Everything" /></param>
   /// <param name="unknown">Names left out</param>
   /// <returns>The permission set</returns>
   public static PermissionSet FromNames(string                    name,
-                                        int                       version,
                                         IEnumerable<string>       permissions,
                                         out IReadOnlyList<string> unknown)
   {
@@ -150,12 +137,11 @@ public sealed class PermissionSet
 
     unknown = missing;
     return new PermissionSet(name,
-                             version,
                              parsed,
                              names);
   }
 
   /// <inheritdoc />
   public override string ToString()
-    => $"{Name}@{Version}";
+    => Name;
 }

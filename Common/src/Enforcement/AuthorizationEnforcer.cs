@@ -194,7 +194,8 @@ public class AuthorizationEnforcer
                 caller,
                 rule,
                 [],
-                []);
+                [],
+                engine.Generation);
           return;
         case RuleKind.SessionCreation:
           DecideSessionCreation(service,
@@ -220,7 +221,8 @@ public class AuthorizationEnforcer
                   [partition],
                   engine.DecidePartitionRead(caller.Caller,
                                              partition),
-                  () => new PartitionNotFoundException($"Partition {partition} was not found"));
+                  () => new PartitionNotFoundException($"Partition {partition} was not found"),
+                  engine.Generation);
           return;
         }
         case RuleKind.Listing:
@@ -399,7 +401,8 @@ public class AuthorizationEnforcer
             rule,
             partitions,
             creation.Decision,
-            () => new PartitionNotFoundException("One of the partitions does not exist"));
+            () => new PartitionNotFoundException("One of the partitions does not exist"),
+            engine.Generation);
 
     AuthorizationState.SetAuthorship(context,
                                      new SessionAuthorship(caller.Caller.Identity.Value,
@@ -489,7 +492,8 @@ public class AuthorizationEnforcer
           caller,
           rule,
           [],
-          []);
+          [],
+          engine.Generation);
     AuthorizationState.SetListingFilter(context,
                                         filter);
   }
@@ -519,7 +523,8 @@ public class AuthorizationEnforcer
             caller,
             rule,
             [],
-            []);
+            [],
+            engine.Generation);
       return [];
     }
 
@@ -707,7 +712,8 @@ public class AuthorizationEnforcer
           rule,
           decidedSessionIds,
           decisions.SelectMany(decision => decision.AllowingGrants)
-                   .DistinctBy(grant => grant.Id));
+                   .DistinctBy(grant => grant.Id),
+          engine.Generation);
     return decidedSessionIds;
   }
 
@@ -730,7 +736,8 @@ public class AuthorizationEnforcer
                        MethodRule          rule,
                        IEnumerable<string> targets,
                        Decision            decision,
-                       Func<Exception>     notFound)
+                       Func<Exception>     notFound,
+                       long                generation)
   {
     if (decision.IsAllowed)
     {
@@ -739,7 +746,8 @@ public class AuthorizationEnforcer
             caller,
             rule,
             targets,
-            decision.AllowingGrants);
+            decision.AllowingGrants,
+            generation);
       return;
     }
 
@@ -751,7 +759,8 @@ public class AuthorizationEnforcer
            decision.Detail is null
              ? decision.Reason.ToString()
              : $"{decision.Reason} {decision.Detail}",
-           decision.Outcome);
+           decision.Outcome,
+           generation);
 
     throw decision.Outcome == DecisionOutcome.NotFound
             ? notFound()
@@ -764,14 +773,16 @@ public class AuthorizationEnforcer
                      AuthenticatedCaller caller,
                      MethodRule          rule,
                      IEnumerable<string> targets,
-                     IEnumerable<Grant>  grants)
+                     IEnumerable<Grant>  grants,
+                     long                generation)
     => audit_.Record(service,
                      method,
                      caller,
                      nameof(DecisionOutcome.Allow),
                      rule.Permissions,
                      targets,
-                     grants);
+                     grants,
+                     generation: generation);
 
   private void Invalid(string              service,
                        string              method,
@@ -794,7 +805,8 @@ public class AuthorizationEnforcer
                       MethodRule          rule,
                       IEnumerable<string> targets,
                       string              reason,
-                      DecisionOutcome     outcome = DecisionOutcome.NotFound)
+                      DecisionOutcome     outcome    = DecisionOutcome.NotFound,
+                      long?               generation = null)
     => audit_.Record(service,
                      method,
                      caller,
@@ -802,5 +814,6 @@ public class AuthorizationEnforcer
                      rule.Permissions,
                      targets,
                      [],
-                     reason);
+                     reason,
+                     generation);
 }

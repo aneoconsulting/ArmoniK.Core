@@ -474,7 +474,6 @@ public class DecisionEngineTests
                                            new Dictionary<string, PermissionSet>
                                            {
                                              ["creator"] = new("creator",
-                                                               1,
                                                                new[]
                                                                {
                                                                  Permission.SessionCreate,

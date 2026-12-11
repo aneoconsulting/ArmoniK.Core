@@ -183,7 +183,8 @@ public sealed class StoredDecisionEngineProvider : IDecisionEngineProvider, IDis
 
     var engine = DecisionEngine.Build(snapshot.Grants.Select(grant => grant.ToDefinition()),
                                       sets,
-                                      out var rejected);
+                                      out var rejected,
+                                      snapshot.Generation);
 
     // A refused grant is left out, never read without its condition
     foreach (var (grant, error) in rejected)
@@ -206,7 +207,8 @@ public sealed class StoredDecisionEngineProvider : IDecisionEngineProvider, IDis
 public static class AuthorizationConfiguration
 {
   /// <summary>
-  ///   The stored permission sets, without the permissions this version does not know: recorded as faults, they are left
+  ///   The stored permission sets, without the permissions this version of ArmoniK does not know: recorded as faults, they
+  ///   are left
   ///   out of their set, which a later version may have written. A malformed set is left out, recorded as a fault, so that
   ///   the grants naming it are refused as for a missing set
   /// </summary>
@@ -230,7 +232,6 @@ public static class AuthorizationConfiguration
       }
 
       sets[set.Name] = PermissionSet.FromNames(set.Name,
-                                               set.Version,
                                                set.Permissions,
                                                out var unknown);
       if (unknown.Count != 0)
@@ -268,7 +269,6 @@ public static class AuthorizationConfiguration
       try
       {
         sets[option.Name] = PermissionSet.FromNames(option.Name,
-                                                    1,
                                                     option.Permissions);
       }
       catch (InvalidPermissionSetException e)

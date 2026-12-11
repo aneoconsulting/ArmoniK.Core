@@ -30,14 +30,12 @@ public class GrantValidatorTests
   internal static readonly IReadOnlyDictionary<string, PermissionSet> Sets = ExampleSets.All.Concat(new[]
                                                                                                     {
                                                                                                       PermissionSet.FromNames("team-reader",
-                                                                                                                              1,
                                                                                                                               new[]
                                                                                                                               {
                                                                                                                                 "data:read",
                                                                                                                                 "data:download",
                                                                                                                               }),
                                                                                                       PermissionSet.FromNames("compliance-reader",
-                                                                                                                              1,
                                                                                                                               new[]
                                                                                                                               {
                                                                                                                                 "session:read",
@@ -46,7 +44,6 @@ public class GrantValidatorTests
                                                                                                                                 "partition:read",
                                                                                                                               }),
                                                                                                       PermissionSet.FromNames("partition-admin",
-                                                                                                                              1,
                                                                                                                               new[]
                                                                                                                               {
                                                                                                                                 "partition:create",
@@ -54,17 +51,14 @@ public class GrantValidatorTests
                                                                                                                                 "partition:modify",
                                                                                                                               }),
                                                                                                       PermissionSet.FromNames("empty",
-                                                                                                                              1,
                                                                                                                               []),
                                                                                                       PermissionSet.FromNames("partition-steward",
-                                                                                                                              1,
                                                                                                                               new[]
                                                                                                                               {
                                                                                                                                 "partition:read",
                                                                                                                                 "partition:modify",
                                                                                                                               }),
                                                                                                       PermissionSet.FromNames("partition-and-access",
-                                                                                                                              1,
                                                                                                                               new[]
                                                                                                                               {
                                                                                                                                 "partition:modify",

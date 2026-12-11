@@ -22,7 +22,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using ArmoniK.Core.Authorization;
-using ArmoniK.Core.Common.Exceptions;
 using ArmoniK.Core.Common.Injection.Options;
 using ArmoniK.Core.Common.Storage;
 
@@ -114,21 +113,9 @@ public class AuthorizationReconciler
                                             "other writers keep changing them");
       }
 
-      long? generation;
-      try
-      {
-        generation = await table_.ApplyAsync(plan.Change,
-                                             cancellationToken)
-                                 .ConfigureAwait(false);
-      }
-      catch (PermissionSetVersionAlreadyExistsException e)
-      {
-        // Another writer stored this version of a set meanwhile, with other permissions: numbered again after it
-        logger_.LogWarning(e,
-                           "A permission set changed while the authorization configuration was written, it is written again");
-        continue;
-      }
-
+      var generation = await table_.ApplyAsync(plan.Change,
+                                               cancellationToken)
+                                   .ConfigureAwait(false);
       if (generation is null)
       {
         logger_.LogWarning("Authorization configuration revision {Revision} was overtaken by a later revision while it was written, it is not applied",
@@ -156,7 +143,7 @@ public class AuthorizationReconciler
     var setChanges = new List<PermissionSetData>();
     foreach (var set in desiredSets.Values)
     {
-      // As defined, Everything kept as such: versions running the same configuration store the same set
+      // As defined, Everything kept as such: releases running the same configuration store the same set
       var permissions = set.Names.ToList();
       // Unchanged, or written by the administration API, which is never changed. A malformed set of the configuration
       // is written again, which heals it
@@ -168,29 +155,9 @@ public class AuthorizationReconciler
         continue;
       }
 
-      // Numbered after every stored version: those of a set deleted before, kept for the audit records citing them, and
-      // one a failed change wrote without making it current, which must not block the next change. The latest version is
-      // written again when it holds these permissions, as when another writer of this configuration stored it since the
-      // sets were read
-      var latest = await table_.GetLatestPermissionSetVersionAsync(set.Name,
-                                                                   cancellationToken)
-                               .ConfigureAwait(false);
-      var desired = new PermissionSetData(set.Name,
-                                          latest,
-                                          permissions,
-                                          AuthorizationOrigin.Config);
-      var latestSet = latest == 0
-                        ? null
-                        : await table_.GetPermissionSetVersionAsync(set.Name,
-                                                                    latest,
-                                                                    cancellationToken)
-                                      .ConfigureAwait(false);
-      setChanges.Add(latestSet is not null && latestSet.Permissions is not null && latestSet.SameAs(desired)
-                       ? desired
-                       : desired with
-                         {
-                           Version = latest + 1,
-                         });
+      setChanges.Add(new PermissionSetData(set.Name,
+                                           permissions,
+                                           AuthorizationOrigin.Config));
     }
 
     var setDeletions = storedSets.Values.Where(set => set.Origin == AuthorizationOrigin.Config && !desiredSets.ContainsKey(set.Name))
@@ -212,7 +179,6 @@ public class AuthorizationReconciler
     foreach (var set in setChanges)
     {
       finalSets[set.Name] = PermissionSet.FromNames(set.Name,
-                                                    set.Version,
                                                     set.Permissions);
     }
 
@@ -297,9 +263,8 @@ public class AuthorizationReconciler
                           set.Name,
                           new
                           {
-                            OldVersion = plan.StoredSets.GetValueOrDefault(set.Name)
-                                             ?.Version,
-                            NewVersion = set.Version,
+                            OldPermissions = plan.StoredSets.GetValueOrDefault(set.Name)
+                                                 ?.Permissions,
                             set.Permissions,
                           });
     }
@@ -312,7 +277,7 @@ public class AuthorizationReconciler
                           set.Name,
                           new
                           {
-                            OldVersion = set.Version,
+                            OldPermissions = set.Permissions,
                           });
     }
 

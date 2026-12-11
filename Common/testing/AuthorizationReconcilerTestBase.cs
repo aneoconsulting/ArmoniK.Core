@@ -166,8 +166,6 @@ public class AuthorizationReconcilerTestBase
                                   "cluster-admin",
                                   "team-reader",
                                 }));
-      Assert.That(sets.Values.Select(set => set.Version),
-                  Is.All.EqualTo(1));
       Assert.That(await AuthorizationTable!.GetConfigRevisionAsync()
                                            .ConfigureAwait(false),
                   Is.EqualTo(1));
@@ -190,6 +188,8 @@ public class AuthorizationReconcilerTestBase
         .ConfigureAwait(false);
       var grants = await GrantsAsync()
                      .ConfigureAwait(false);
+      var generation = await AuthorizationTable!.GetGenerationAsync()
+                                                .ConfigureAwait(false);
 
       await ReconcileAsync(options)
         .ConfigureAwait(false);
@@ -197,9 +197,9 @@ public class AuthorizationReconcilerTestBase
       Assert.That(await GrantsAsync()
                     .ConfigureAwait(false),
                   Is.EqualTo(grants));
-      Assert.That((await SetsAsync()
-                     .ConfigureAwait(false)).Values.Select(set => set.Version),
-                  Is.All.EqualTo(1));
+      Assert.That(await AuthorizationTable.GetGenerationAsync()
+                                          .ConfigureAwait(false),
+                  Is.EqualTo(generation));
     }
   }
 
@@ -393,63 +393,6 @@ public class AuthorizationReconcilerTestBase
     }
   }
 
-  [Test]
-  public async Task AVersionWrittenMeanwhileWithOtherPermissionsIsNumberedAgain()
-  {
-    if (RunTests)
-    {
-      var clashed = false;
-
-      // Another writer stores the same version of the set with other permissions, just before this one writes it
-      async Task<long?> Clashing(IAuthorizationTable inner,
-                                 AuthorizationChange change,
-                                 CancellationToken   cancellationToken)
-      {
-        if (!clashed)
-        {
-          clashed = true;
-          var set = change.SetChanges.Single(set => set.Name == "team-reader");
-          await inner.WriteAsync(sets:
-                     [
-                       set with
-                       {
-                         Permissions = ["data:delete"],
-                       },
-                     ])
-                     .ConfigureAwait(false);
-        }
-
-        return await inner.ApplyAsync(change,
-                                      cancellationToken)
-                          .ConfigureAwait(false);
-      }
-
-      Assert.That(await ReconcileAsync(new Delegating(AuthorizationTable!,
-                                                      Clashing),
-                                       Options(1,
-                                               sets:
-                                               [
-                                                 new PermissionSetOption
-                                                 {
-                                                   Name        = "team-reader",
-                                                   Permissions = ["data:read"],
-                                                 },
-                                               ]))
-                    .ConfigureAwait(false),
-                  Is.True);
-
-      var stored = (await SetsAsync()
-                      .ConfigureAwait(false))["team-reader"];
-      Assert.That(stored.Version,
-                  Is.EqualTo(2));
-      Assert.That(stored.Permissions,
-                  Is.EqualTo(new[]
-                             {
-                               "data:read",
-                             }));
-    }
-  }
-
   // A store without transactions that wrote the grant deletions of a change, then failed
   private static async Task<long?> PartlyWritten(IAuthorizationTable inner,
                                                  AuthorizationChange change,
@@ -482,18 +425,6 @@ public class AuthorizationReconcilerTestBase
     public IAsyncEnumerable<PermissionSetData> ListPermissionSetsAsync(CancellationToken cancellationToken = default)
       => inner.ListPermissionSetsAsync(cancellationToken);
 
-    public Task<PermissionSetData?> GetPermissionSetVersionAsync(string            name,
-                                                                 int               version,
-                                                                 CancellationToken cancellationToken = default)
-      => inner.GetPermissionSetVersionAsync(name,
-                                            version,
-                                            cancellationToken);
-
-    public Task<int> GetLatestPermissionSetVersionAsync(string            name,
-                                                        CancellationToken cancellationToken = default)
-      => inner.GetLatestPermissionSetVersionAsync(name,
-                                                  cancellationToken);
-
     public Task<int> GetConfigRevisionAsync(CancellationToken cancellationToken = default)
       => inner.GetConfigRevisionAsync(cancellationToken);
 
@@ -511,97 +442,7 @@ public class AuthorizationReconcilerTestBase
   }
 
   [Test]
-  public async Task ASetAddedBackAfterItsDeletionGetsTheNextVersion()
-  {
-    if (RunTests)
-    {
-      PermissionSetOption Reader(params string[] permissions)
-        => new()
-           {
-             Name        = "team-reader",
-             Permissions = permissions.ToList(),
-           };
-
-      await ReconcileAsync(Options(1,
-                                   sets: [Reader("data:read")]))
-        .ConfigureAwait(false);
-      await ReconcileAsync(Options(2))
-        .ConfigureAwait(false);
-      await ReconcileAsync(Options(3,
-                                   sets:
-                                   [
-                                     Reader("data:read",
-                                            "data:delete"),
-                                   ]))
-        .ConfigureAwait(false);
-
-      Assert.That((await SetsAsync()
-                     .ConfigureAwait(false))["team-reader"].Version,
-                  Is.EqualTo(2));
-      Assert.That((await AuthorizationTable!.GetPermissionSetVersionAsync("team-reader",
-                                                                          1)
-                                            .ConfigureAwait(false))!.Permissions,
-                  Is.EquivalentTo(new[]
-                                  {
-                                    "data:read",
-                                  }));
-    }
-  }
-
-  [Test]
-  public async Task AVersionAFailedChangeLeftBehindDoesNotBlockTheNextChange()
-  {
-    if (RunTests)
-    {
-      PermissionSetOption Reader(params string[] permissions)
-        => new()
-           {
-             Name        = "team-reader",
-             Permissions = permissions.ToList(),
-           };
-
-      await ReconcileAsync(Options(1,
-                                   sets: [Reader("data:read")]))
-        .ConfigureAwait(false);
-
-      // A change wrote version 2 and failed before making it current
-      var current = (await SetsAsync()
-                       .ConfigureAwait(false))["team-reader"];
-      await AuthorizationTable!.WriteAsync(sets:
-                               [
-                                 current with
-                                 {
-                                   Version = 2,
-                                   Permissions = ["data:read", "data:delete"],
-                                 },
-                               ])
-                               .ConfigureAwait(false);
-      await AuthorizationTable!.WriteAsync(sets: [current])
-                               .ConfigureAwait(false);
-
-      await ReconcileAsync(Options(2,
-                                   sets:
-                                   [
-                                     Reader("data:read",
-                                            "data:download"),
-                                   ]))
-        .ConfigureAwait(false);
-
-      var stored = (await SetsAsync()
-                      .ConfigureAwait(false))["team-reader"];
-      Assert.That(stored.Version,
-                  Is.EqualTo(3));
-      Assert.That(stored.Permissions,
-                  Is.EquivalentTo(new[]
-                                  {
-                                    "data:read",
-                                    "data:download",
-                                  }));
-    }
-  }
-
-  [Test]
-  public async Task AChangedSetGetsANewVersionAndKeepsTheOldOne()
+  public async Task AChangedSetIsWrittenAgain()
   {
     if (RunTests)
     {
@@ -620,19 +461,12 @@ public class AuthorizationReconcilerTestBase
 
       var sets = await SetsAsync()
                    .ConfigureAwait(false);
-      var first = await AuthorizationTable!.GetPermissionSetVersionAsync("session-view",
-                                                                         1)
-                                           .ConfigureAwait(false);
 
-      Assert.That(sets["session-view"].Version,
-                  Is.EqualTo(2));
       Assert.That(sets["session-view"].Permissions,
                   Is.EqualTo(new[]
                              {
                                "session:read",
                              }));
-      Assert.That(first!.Permissions,
-                  Has.Count.EqualTo(5));
     }
   }
 
@@ -799,7 +633,6 @@ public class AuthorizationReconcilerTestBase
       await AuthorizationTable!.WriteAsync(sets:
                                [
                                  new PermissionSetData("session-own",
-                                                       1,
                                                        ["session:read"],
                                                        AuthorizationOrigin.Api),
                                ])
@@ -812,8 +645,6 @@ public class AuthorizationReconcilerTestBase
                    .ConfigureAwait(false))["session-own"];
       Assert.That(set.Origin,
                   Is.EqualTo(AuthorizationOrigin.Api));
-      Assert.That(set.Version,
-                  Is.EqualTo(1));
       Assert.That(set.Permissions,
                   Is.EqualTo(new[]
                              {
@@ -831,7 +662,6 @@ public class AuthorizationReconcilerTestBase
       await AuthorizationTable!.WriteAsync(sets:
                                [
                                  new PermissionSetData("later",
-                                                       1,
                                                        ["session:read", "session:archive"],
                                                        AuthorizationOrigin.Api),
                                ])
@@ -857,7 +687,6 @@ public class AuthorizationReconcilerTestBase
       await AuthorizationTable!.WriteAsync(sets:
                                [
                                  new PermissionSetData("ops",
-                                                       1,
                                                        ["session:read", null!],
                                                        AuthorizationOrigin.Api),
                                ])
@@ -918,7 +747,6 @@ public class AuthorizationReconcilerTestBase
       await AuthorizationTable!.WriteAsync(sets:
                                [
                                  new PermissionSetData("ops",
-                                                       1,
                                                        ["session:read", null!],
                                                        AuthorizationOrigin.Api),
                                ])
@@ -955,7 +783,6 @@ public class AuthorizationReconcilerTestBase
         await AuthorizationTable!.WriteAsync(sets:
                                  [
                                    new PermissionSetData("team-reader",
-                                                         1,
                                                          permissions!,
                                                          AuthorizationOrigin.Config),
                                  ])
@@ -984,8 +811,6 @@ public class AuthorizationReconcilerTestBase
 
       var set = (await SetsAsync()
                    .ConfigureAwait(false))["team-reader"];
-      Assert.That(set.Version,
-                  Is.EqualTo(2));
       Assert.That(set.Permissions,
                   Is.EqualTo(new[]
                              {
@@ -1002,7 +827,7 @@ public class AuthorizationReconcilerTestBase
       await ReconcileAsync(Options(1))
         .ConfigureAwait(false);
 
-      // Not expanded, so that versions with other catalogues store the same set and never rewrite each other's
+      // Not expanded, so that releases with other catalogues store the same set and never rewrite each other's
       Assert.That((await SetsAsync()
                      .ConfigureAwait(false))["cluster-admin"].Permissions,
                   Is.EqualTo(new[]
@@ -1041,9 +866,6 @@ public class AuthorizationReconcilerTestBase
                                     "own",
                                     "create",
                                   }));
-      Assert.That((await SetsAsync()
-                     .ConfigureAwait(false)).Values.Select(set => set.Version),
-                  Is.All.EqualTo(1));
     }
   }
 }

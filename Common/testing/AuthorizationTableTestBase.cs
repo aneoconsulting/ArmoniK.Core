@@ -21,7 +21,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-using ArmoniK.Core.Common.Exceptions;
 using ArmoniK.Core.Common.Storage;
 
 using NUnit.Framework;
@@ -38,7 +37,7 @@ public static class AuthorizationTableWriting
   /// </summary>
   /// <param name="table">The table</param>
   /// <param name="grants">Grants to write</param>
-  /// <param name="sets">Versions of permission sets to write</param>
+  /// <param name="sets">Permission sets to write</param>
   /// <param name="deletedGrants">Identifiers of the grants to delete</param>
   /// <param name="deletedSets">Names of the permission sets to delete</param>
   /// <returns>The generation once the change is written</returns>
@@ -220,14 +219,13 @@ public class AuthorizationTableTestBase
   }
 
   [Test]
-  public async Task PermissionSetVersionsAreKept()
+  public async Task AWrittenSetReplacesTheStoredOne()
   {
     if (RunTests)
     {
       await AuthorizationTable!.WriteAsync(sets:
                                [
                                  new PermissionSetData("reader",
-                                                       1,
                                                        ["session:read"],
                                                        AuthorizationOrigin.Config),
                                ])
@@ -235,7 +233,6 @@ public class AuthorizationTableTestBase
       await AuthorizationTable!.WriteAsync(sets:
                                [
                                  new PermissionSetData("reader",
-                                                       2,
                                                        ["session:read", "data:read"],
                                                        AuthorizationOrigin.Config),
                                ])
@@ -244,14 +241,11 @@ public class AuthorizationTableTestBase
       var current = await AuthorizationTable.ListPermissionSetsAsync()
                                             .ToListAsync()
                                             .ConfigureAwait(false);
-      var first = await AuthorizationTable.GetPermissionSetVersionAsync("reader",
-                                                                        1)
-                                          .ConfigureAwait(false);
 
-      Assert.That(current.Select(set => (set.Name, set.Version)),
+      Assert.That(current.Select(set => set.Name),
                   Is.EqualTo(new[]
                              {
-                               ("reader", 2),
+                               "reader",
                              }));
       Assert.That(current.Single()
                          .Permissions,
@@ -260,27 +254,17 @@ public class AuthorizationTableTestBase
                                "session:read",
                                "data:read",
                              }));
-      Assert.That(first!.Permissions,
-                  Is.EqualTo(new[]
-                             {
-                               "session:read",
-                             }));
-      Assert.That(await AuthorizationTable.GetPermissionSetVersionAsync("reader",
-                                                                        3)
-                                          .ConfigureAwait(false),
-                  Is.Null);
     }
   }
 
   [Test]
-  public async Task DeletingAPermissionSetKeepsItsHistory()
+  public async Task DeletingAnAbsentPermissionSetIsSkipped()
   {
     if (RunTests)
     {
       await AuthorizationTable!.WriteAsync(sets:
                                [
                                  new PermissionSetData("reader",
-                                                       1,
                                                        ["session:read"],
                                                        AuthorizationOrigin.Api),
                                ])
@@ -296,10 +280,6 @@ public class AuthorizationTableTestBase
                                           .ToListAsync()
                                           .ConfigureAwait(false),
                   Is.Empty);
-      Assert.That((await AuthorizationTable.GetPermissionSetVersionAsync("reader",
-                                                                         1)
-                                           .ConfigureAwait(false))?.Origin,
-                  Is.EqualTo(AuthorizationOrigin.Api));
     }
   }
 
@@ -375,7 +355,6 @@ public class AuthorizationTableTestBase
     if (RunTests)
     {
       var set = new PermissionSetData("reader",
-                                      1,
                                       ["session:read"],
                                       AuthorizationOrigin.Config);
       var generation = await AuthorizationTable!.WriteAsync([Grant("g")],
@@ -392,86 +371,11 @@ public class AuthorizationTableTestBase
                              {
                                Grant("g"),
                              }));
-      Assert.That(snapshot.PermissionSets.Select(stored => (stored.Name, stored.Version)),
+      Assert.That(snapshot.PermissionSets.Select(stored => stored.Name),
                   Is.EqualTo(new[]
                              {
-                               ("reader", 1),
+                               "reader",
                              }));
-    }
-  }
-
-  [Test]
-  public async Task TheLatestVersionOfASetOutlivesItsDeletion()
-  {
-    if (RunTests)
-    {
-      await AuthorizationTable!.WriteAsync(sets:
-                               [
-                                 new PermissionSetData("reader",
-                                                       1,
-                                                       ["data:read"],
-                                                       AuthorizationOrigin.Config),
-                               ])
-                               .ConfigureAwait(false);
-      await AuthorizationTable!.WriteAsync(sets:
-                               [
-                                 new PermissionSetData("reader",
-                                                       2,
-                                                       ["data:read", "data:download"],
-                                                       AuthorizationOrigin.Config),
-                               ])
-                               .ConfigureAwait(false);
-      await AuthorizationTable!.WriteAsync(deletedSets: ["reader"])
-                               .ConfigureAwait(false);
-
-      Assert.That(await AuthorizationTable.GetLatestPermissionSetVersionAsync("reader")
-                                          .ConfigureAwait(false),
-                  Is.EqualTo(2));
-      Assert.That(await AuthorizationTable.GetLatestPermissionSetVersionAsync("never-stored")
-                                          .ConfigureAwait(false),
-                  Is.Zero);
-    }
-  }
-
-  [Test]
-  public async Task AStoredVersionOfASetIsNeverRewritten()
-  {
-    if (RunTests)
-    {
-      await AuthorizationTable!.WriteAsync(sets:
-                               [
-                                 new PermissionSetData("reader",
-                                                       1,
-                                                       ["data:read", "data:download"],
-                                                       AuthorizationOrigin.Config),
-                               ])
-                               .ConfigureAwait(false);
-
-      // The same content, in another order, is written again without effect
-      await AuthorizationTable!.WriteAsync(sets:
-                               [
-                                 new PermissionSetData("reader",
-                                                       1,
-                                                       ["data:download", "data:read"],
-                                                       AuthorizationOrigin.Config),
-                               ])
-                               .ConfigureAwait(false);
-      Assert.That(() => AuthorizationTable!.WriteAsync(sets:
-                  [
-                    new PermissionSetData("reader",
-                                          1,
-                                          ["data:delete"],
-                                          AuthorizationOrigin.Config),
-                  ]),
-                  Throws.InstanceOf<PermissionSetVersionAlreadyExistsException>());
-      Assert.That((await AuthorizationTable.GetPermissionSetVersionAsync("reader",
-                                                                         1)
-                                           .ConfigureAwait(false))!.Permissions,
-                  Is.EquivalentTo(new[]
-                                  {
-                                    "data:read",
-                                    "data:download",
-                                  }));
     }
   }
 }

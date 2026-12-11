@@ -27,12 +27,10 @@ internal static class ExampleSets
 {
   /// <summary>The whole of a session, its tasks and its data included, read only</summary>
   public static PermissionSet SessionView { get; } = new("session-view",
-                                                         1,
                                                          SessionViewPermissions);
 
   /// <summary>Creating a session, which is what a partition condition gates</summary>
   public static PermissionSet SessionCreate { get; } = new("session-create",
-                                                           1,
                                                            new[]
                                                            {
                                                              Permission.SessionCreate,
@@ -41,7 +39,6 @@ internal static class ExampleSets
 
   /// <summary>Everything an owner does with their own work, except <c>data:import</c></summary>
   public static PermissionSet SessionOwn { get; } = new("session-own",
-                                                        1,
                                                         SessionViewPermissions.Concat(new[]
                                                                                       {
                                                                                         Permission.TaskSubmit,
@@ -63,7 +60,6 @@ internal static class ExampleSets
 
   /// <summary>Following and stopping work, without any data permission</summary>
   public static PermissionSet SessionSupervise { get; } = new("session-supervise",
-                                                              1,
                                                               new[]
                                                               {
                                                                 Permission.SessionRead,
@@ -77,7 +73,6 @@ internal static class ExampleSets
 
   /// <summary>Administration of access</summary>
   public static PermissionSet AccessAdmin { get; } = new("access-admin",
-                                                         1,
                                                          new[]
                                                          {
                                                            Permission.GrantRead,
@@ -87,7 +82,6 @@ internal static class ExampleSets
 
   /// <summary>Every permission</summary>
   public static PermissionSet ClusterAdmin { get; } = PermissionSet.FromNames("cluster-admin",
-                                                                              1,
                                                                               [PermissionSet.Everything]);
 
   /// <summary>All the example sets</summary>

@@ -116,19 +116,24 @@ public sealed class DecisionEngine
   /// <summary>The grants in force, ordered by identifier</summary>
   public IReadOnlyList<Grant> Grants { get; }
 
+  /// <summary>Generation of the grants and permission sets the engine was built from, 0 when they are not stored</summary>
+  public long Generation { get; init; }
+
   /// <summary>
   ///   Validate grant definitions and build an engine over those that pass
   /// </summary>
   /// <param name="definitions">The grants as written</param>
   /// <param name="permissionSets">The permission sets, by name</param>
   /// <param name="rejected">The grants refused, with the reason</param>
+  /// <param name="generation">Generation of the grants and permission sets, 0 when they are not stored</param>
   /// <returns>The engine</returns>
   /// <remarks>
   ///   A refused grant is left out rather than read with a missing condition, which would give it the whole cluster.
   /// </remarks>
   public static DecisionEngine Build(IEnumerable<GrantDefinition>                                            definitions,
                                      IReadOnlyDictionary<string, PermissionSet>                              permissionSets,
-                                     out IReadOnlyList<(GrantDefinition Grant, InvalidGrantException Error)> rejected)
+                                     out IReadOnlyList<(GrantDefinition Grant, InvalidGrantException Error)> rejected,
+                                     long                                                                    generation = 0)
   {
     var grants  = new List<Grant>();
     var refused = new List<(GrantDefinition, InvalidGrantException)>();
@@ -155,7 +160,10 @@ public sealed class DecisionEngine
     }
 
     rejected = refused;
-    return new DecisionEngine(grants);
+    return new DecisionEngine(grants)
+           {
+             Generation = generation,
+           };
   }
 
   /// <summary>

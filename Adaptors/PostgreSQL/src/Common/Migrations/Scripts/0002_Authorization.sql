@@ -23,17 +23,8 @@ CREATE TABLE IF NOT EXISTS grants (
 
 CREATE TABLE IF NOT EXISTS permission_sets (
     name        TEXT PRIMARY KEY,
-    version     INTEGER NOT NULL,
     permissions TEXT[] NOT NULL DEFAULT '{}',
     origin      INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS permission_set_versions (
-    name        TEXT NOT NULL,
-    version     INTEGER NOT NULL,
-    permissions TEXT[] NOT NULL DEFAULT '{}',
-    origin      INTEGER NOT NULL,
-    PRIMARY KEY (name, version)
 );
 
 -- Revision of the configuration last reconciled, and generation of the grants and permission sets, moved by every

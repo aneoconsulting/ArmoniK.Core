@@ -21,7 +21,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using ArmoniK.Core.Adapters.PostgreSQL.Common;
-using ArmoniK.Core.Common.Exceptions;
 using ArmoniK.Core.Common.Storage;
 using ArmoniK.Core.Common.Testing;
 
@@ -87,7 +86,6 @@ public class AuthorizationTableTests : AuthorizationTableTestBase
     await AuthorizationTable!.WriteAsync([Grant("kept")],
                              [
                                new PermissionSetData("reader",
-                                                     1,
                                                      ["data:read"],
                                                      AuthorizationOrigin.Config),
                              ])
@@ -95,18 +93,22 @@ public class AuthorizationTableTests : AuthorizationTableTestBase
     var generation = await AuthorizationTable.GetGenerationAsync()
                                              .ConfigureAwait(false);
 
-    // The grant is deleted before the set clashes with its stored version
+    // The grant and the set are written before a grant without principal is refused
     Assert.That(() => AuthorizationTable.ApplyAsync(new AuthorizationChange(1,
                                                                             ["kept"],
                                                                             [
                                                                               new PermissionSetData("reader",
-                                                                                                    1,
                                                                                                     ["data:delete"],
                                                                                                     AuthorizationOrigin.Config),
                                                                             ],
                                                                             [],
-                                                                            [Grant("created")])),
-                Throws.InstanceOf<PermissionSetVersionAlreadyExistsException>());
+                                                                            [
+                                                                              Grant("created") with
+                                                                              {
+                                                                                Principal = null!,
+                                                                              },
+                                                                            ])),
+                Throws.Exception);
 
     Assert.That(await AuthorizationTable.ListGrantsAsync()
                                         .Select(grant => grant.GrantId)
@@ -115,6 +117,13 @@ public class AuthorizationTableTests : AuthorizationTableTestBase
                 Is.EqualTo(new[]
                            {
                              "kept",
+                           }));
+    Assert.That((await AuthorizationTable.ListPermissionSetsAsync()
+                                         .SingleAsync()
+                                         .ConfigureAwait(false)).Permissions,
+                Is.EqualTo(new[]
+                           {
+                             "data:read",
                            }));
     Assert.That(await AuthorizationTable.GetConfigRevisionAsync()
                                         .ConfigureAwait(false),

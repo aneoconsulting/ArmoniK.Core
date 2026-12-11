@@ -130,7 +130,6 @@ public class CatalogueTests
   public void EverythingIsTheWholeCatalogueAndIsKeptAsWritten()
   {
     var set = PermissionSet.FromNames("cluster-admin",
-                                      1,
                                       [PermissionSet.Everything]);
 
     Assert.That(set.Permissions,
@@ -147,7 +146,6 @@ public class CatalogueTests
   public void ASetAsStoredLeavesOutOnlyThePermissionsNotInTheCatalogue()
   {
     var set = PermissionSet.FromNames("written-by-a-later-version",
-                                      2,
                                       ["session:read", "session:archive"],
                                       out var unknown);
 
@@ -168,7 +166,6 @@ public class CatalogueTests
   [Test]
   public void ASetNamingAnUnknownPermissionIsRefused()
     => Assert.That(() => PermissionSet.FromNames("custom",
-                                                 1,
                                                  new[]
                                                  {
                                                    "session:read",

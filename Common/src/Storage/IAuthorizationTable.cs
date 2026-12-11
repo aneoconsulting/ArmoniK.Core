@@ -17,13 +17,11 @@
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
 using ArmoniK.Core.Authorization;
 using ArmoniK.Core.Base;
-using ArmoniK.Core.Common.Exceptions;
 
 namespace ArmoniK.Core.Common.Storage;
 
@@ -67,27 +65,14 @@ public record GrantData(string              GrantId,
 }
 
 /// <summary>
-///   A version of a stored permission set
+///   A stored permission set
 /// </summary>
 /// <param name="Name">Name of the set</param>
-/// <param name="Version">Version of the content, incremented on each change</param>
 /// <param name="Permissions">Names of the permissions</param>
 /// <param name="Origin">Who wrote the set</param>
 public record PermissionSetData(string              Name,
-                                int                 Version,
                                 IList<string>       Permissions,
-                                AuthorizationOrigin Origin)
-{
-  /// <summary>
-  ///   Whether another stored set is this version of this set, with the same permissions in any order and the same origin
-  /// </summary>
-  /// <param name="other">The other set</param>
-  /// <returns>Whether they are the same</returns>
-  public bool SameAs(PermissionSetData other)
-    => Name == other.Name && Version == other.Version && Origin == other.Origin && Permissions.Order(StringComparer.Ordinal)
-                                                                                              .SequenceEqual(other.Permissions.Order(StringComparer.Ordinal),
-                                                                                                             StringComparer.Ordinal);
-}
+                                AuthorizationOrigin Origin);
 
 /// <summary>
 ///   A change of the stored grants and permission sets, written in this order so that a change read partly written
@@ -96,8 +81,8 @@ public record PermissionSetData(string              Name,
 /// </summary>
 /// <param name="Revision">Revision of the configuration the change comes from</param>
 /// <param name="GrantDeletions">Identifiers of the grants to delete, including the grants changed</param>
-/// <param name="SetChanges">New versions of permission sets, which become their current versions</param>
-/// <param name="SetDeletions">Names of the permission sets whose current version is deleted</param>
+/// <param name="SetChanges">Permission sets to write, replacing the stored ones of the same name</param>
+/// <param name="SetDeletions">Names of the permission sets to delete</param>
 /// <param name="GrantCreations">Grants to write, including the grants changed</param>
 public record AuthorizationChange(int                              Revision,
                                   IReadOnlyList<string>            GrantDeletions,
@@ -114,7 +99,7 @@ public record AuthorizationChange(int                              Revision,
 ///   The stored grants and permission sets, with the generation read before them
 /// </summary>
 /// <param name="Generation">Generation of the grants and permission sets, read before them</param>
-/// <param name="PermissionSets">The current version of every permission set</param>
+/// <param name="PermissionSets">Every permission set</param>
 /// <param name="Grants">Every grant</param>
 public record AuthorizationSnapshot(long                             Generation,
                                     IReadOnlyList<PermissionSetData> PermissionSets,
@@ -139,31 +124,11 @@ public interface IAuthorizationTable : IInitializable
   IAsyncEnumerable<GrantData> ListGrantsAsync(CancellationToken cancellationToken = default);
 
   /// <summary>
-  ///   The current version of every stored permission set
+  ///   Every stored permission set
   /// </summary>
   /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
   /// <returns>The permission sets</returns>
   IAsyncEnumerable<PermissionSetData> ListPermissionSetsAsync(CancellationToken cancellationToken = default);
-
-  /// <summary>
-  ///   A version of a permission set, current or past
-  /// </summary>
-  /// <param name="name">Name of the set</param>
-  /// <param name="version">Version of the set</param>
-  /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
-  /// <returns>The version, null when it does not exist</returns>
-  Task<PermissionSetData?> GetPermissionSetVersionAsync(string            name,
-                                                        int               version,
-                                                        CancellationToken cancellationToken = default);
-
-  /// <summary>
-  ///   The highest version of a permission set ever stored, the set being deleted since or not
-  /// </summary>
-  /// <param name="name">Name of the set</param>
-  /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
-  /// <returns>The version, 0 when the set was never stored</returns>
-  Task<int> GetLatestPermissionSetVersionAsync(string            name,
-                                               CancellationToken cancellationToken = default);
 
   /// <summary>
   ///   Revision of the configuration the stored grants come from, 0 when none was stored
@@ -189,16 +154,11 @@ public interface IAuthorizationTable : IInitializable
 
   /// <summary>
   ///   Write a change, unless the stored revision is later than its own. Written again, a change has no further effect:
-  ///   a grant deleted or a set deleted that is absent is skipped, a grant created replaces the stored one, and a
-  ///   version of a set already stored with the same permissions is kept
+  ///   a grant or a set deleted that is absent is skipped, and a grant or a set written replaces the stored one
   /// </summary>
   /// <param name="change">The change</param>
   /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
   /// <returns>The generation once the change is written, null when the stored revision is later than its own</returns>
-  /// <exception cref="PermissionSetVersionAlreadyExistsException">
-  ///   A version of a set is already stored with other
-  ///   permissions
-  /// </exception>
   Task<long?> ApplyAsync(AuthorizationChange change,
                          CancellationToken   cancellationToken = default);
 }

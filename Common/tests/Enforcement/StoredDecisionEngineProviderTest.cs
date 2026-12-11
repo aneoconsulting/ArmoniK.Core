@@ -50,7 +50,6 @@ public class StoredDecisionEngineProviderTest
     grants_.Clear();
     sets_.Clear();
     sets_.Add(new PermissionSetData("session-view",
-                                    3,
                                     ["session:read"],
                                     AuthorizationOrigin.Config));
     faults_.Clear();
@@ -257,17 +256,17 @@ public class StoredDecisionEngineProviderTest
   }
 
   [Test]
-  public async Task TheStoredVersionOfASetIsUsed()
+  public async Task TheEngineCarriesTheGenerationItWasReadAt()
   {
     using var provider = Provider();
     AddGrant("a");
+    AddGrant("b");
 
     var engine = await provider.GetEngineAsync()
                                .ConfigureAwait(false);
 
-    Assert.That(engine.Grants.Single()
-                      .PermissionSet.Version,
-                Is.EqualTo(3));
+    Assert.That(engine.Generation,
+                Is.EqualTo(2));
   }
 
   [Test]
@@ -503,15 +502,12 @@ public class StoredDecisionEngineProviderTest
   private static IEnumerable<TestCaseData> MalformedSets()
   {
     yield return new TestCaseData(new PermissionSetData("ops",
-                                                        1,
                                                         ["session:read", null!],
                                                         AuthorizationOrigin.Api)).SetArgDisplayNames("NullPermission");
     yield return new TestCaseData(new PermissionSetData("ops",
-                                                        1,
                                                         null!,
                                                         AuthorizationOrigin.Api)).SetArgDisplayNames("NoPermissionList");
     yield return new TestCaseData(new PermissionSetData("  ",
-                                                        1,
                                                         ["session:read"],
                                                         AuthorizationOrigin.Api)).SetArgDisplayNames("BlankName");
   }

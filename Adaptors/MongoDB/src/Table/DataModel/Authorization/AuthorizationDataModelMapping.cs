@@ -28,20 +28,6 @@ using MongoDB.Driver;
 namespace ArmoniK.Core.Adapters.MongoDB.Table.DataModel.Authorization;
 
 /// <summary>
-///   A version of a permission set, current or past
-/// </summary>
-/// <param name="Id">Name and version of the set</param>
-/// <param name="Name">Name of the set</param>
-/// <param name="Version">Version of the set</param>
-/// <param name="Permissions">Names of the permissions</param>
-/// <param name="Origin">Who wrote the set</param>
-public record PermissionSetVersionData(string              Id,
-                                       string              Name,
-                                       int                 Version,
-                                       IList<string>       Permissions,
-                                       AuthorizationOrigin Origin);
-
-/// <summary>
 ///   State shared by the replicas: the revision of the configuration, and the generation of the grants and permission
 ///   sets
 /// </summary>
@@ -120,8 +106,6 @@ public class PermissionSetDataModelMapping : IMongoDataModelMapping<PermissionSe
                                                          // Not required, so that an incomplete document does not fail the whole read:
                                                          // the set is left out alone when deciding. The creator is only chosen when
                                                          // every field has a value or a default
-                                                         cm.MapProperty(nameof(PermissionSetData.Version))
-                                                           .SetDefaultValue(0);
                                                          cm.MapProperty(nameof(PermissionSetData.Permissions))
                                                            .SetDefaultValue((object?)null);
                                                          // Api when missing: such a set is never deleted nor rewritten by the reconciliation
@@ -129,7 +113,6 @@ public class PermissionSetDataModelMapping : IMongoDataModelMapping<PermissionSe
                                                            .SetDefaultValue(AuthorizationOrigin.Api);
                                                          cm.SetIgnoreExtraElements(true);
                                                          cm.MapCreator(model => new PermissionSetData(model.Name,
-                                                                                                      model.Version,
                                                                                                       model.Permissions,
                                                                                                       model.Origin));
                                                        });
@@ -143,51 +126,6 @@ public class PermissionSetDataModelMapping : IMongoDataModelMapping<PermissionSe
   /// <inheritdoc />
   public ICollection<CreateIndexModel<PermissionSetData>> InitializeIndexes(Options.MongoDB options)
     => Array.Empty<CreateIndexModel<PermissionSetData>>();
-
-  /// <inheritdoc />
-  public Task ShardCollectionAsync(IClientSessionHandle sessionHandle,
-                                   Options.MongoDB      options)
-    => Task.CompletedTask;
-}
-
-/// <summary>
-///   Mapping of <see cref="PermissionSetVersionData" />
-/// </summary>
-public class PermissionSetVersionDataModelMapping : IMongoDataModelMapping<PermissionSetVersionData>
-{
-  static PermissionSetVersionDataModelMapping()
-  {
-    if (!BsonClassMap.IsClassMapRegistered(typeof(PermissionSetVersionData)))
-    {
-      BsonClassMap.RegisterClassMap<PermissionSetVersionData>(cm =>
-                                                              {
-                                                                cm.MapIdProperty(nameof(PermissionSetVersionData.Id))
-                                                                  .SetIsRequired(true);
-                                                                cm.MapProperty(nameof(PermissionSetVersionData.Name))
-                                                                  .SetIsRequired(true);
-                                                                cm.MapProperty(nameof(PermissionSetVersionData.Version))
-                                                                  .SetIsRequired(true);
-                                                                cm.MapProperty(nameof(PermissionSetVersionData.Permissions))
-                                                                  .SetIsRequired(true);
-                                                                cm.MapProperty(nameof(PermissionSetVersionData.Origin))
-                                                                  .SetIsRequired(true);
-                                                                cm.SetIgnoreExtraElements(true);
-                                                                cm.MapCreator(model => new PermissionSetVersionData(model.Id,
-                                                                                                                    model.Name,
-                                                                                                                    model.Version,
-                                                                                                                    model.Permissions,
-                                                                                                                    model.Origin));
-                                                              });
-    }
-  }
-
-  /// <inheritdoc />
-  public string CollectionName
-    => "PermissionSetVersion";
-
-  /// <inheritdoc />
-  public ICollection<CreateIndexModel<PermissionSetVersionData>> InitializeIndexes(Options.MongoDB options)
-    => Array.Empty<CreateIndexModel<PermissionSetVersionData>>();
 
   /// <inheritdoc />
   public Task ShardCollectionAsync(IClientSessionHandle sessionHandle,

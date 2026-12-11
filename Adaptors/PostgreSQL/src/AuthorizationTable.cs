@@ -26,7 +26,6 @@ using System.Threading.Tasks;
 
 using ArmoniK.Core.Adapters.PostgreSQL.Common;
 using ArmoniK.Core.Base.DataStructures;
-using ArmoniK.Core.Common.Exceptions;
 using ArmoniK.Core.Common.Storage;
 
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -105,36 +104,6 @@ public class AuthorizationTable : IAuthorizationTable
     {
       yield return set;
     }
-  }
-
-  /// <inheritdoc />
-  public async Task<PermissionSetData?> GetPermissionSetVersionAsync(string            name,
-                                                                     int               version,
-                                                                     CancellationToken cancellationToken = default)
-  {
-    using var activity = activitySource_.StartActivity();
-    await using var connection = await connectionProvider_.GetConnectionAsync(cancellationToken)
-                                                          .ConfigureAwait(false);
-    return await GetPermissionSetVersionAsync(connection,
-                                              name,
-                                              version,
-                                              cancellationToken)
-             .ConfigureAwait(false);
-  }
-
-  /// <inheritdoc />
-  public async Task<int> GetLatestPermissionSetVersionAsync(string            name,
-                                                            CancellationToken cancellationToken = default)
-  {
-    using var activity = activitySource_.StartActivity();
-    await using var connection = await connectionProvider_.GetConnectionAsync(cancellationToken)
-                                                          .ConfigureAwait(false);
-    await using var cmd = connection.CreateCommand();
-    cmd.CommandText = "SELECT COALESCE(MAX(version), 0) FROM permission_set_versions WHERE name = @name";
-    cmd.Parameters.AddWithValue("name",
-                                name);
-    return (int)(await cmd.ExecuteScalarAsync(cancellationToken)
-                          .ConfigureAwait(false))!;
   }
 
   /// <inheritdoc />
@@ -297,62 +266,15 @@ ON CONFLICT (grant_id) DO UPDATE SET principal = EXCLUDED.principal, permission_
                                                   PermissionSetData permissionSet,
                                                   CancellationToken cancellationToken)
   {
-    // A stored version is never rewritten: written again only with the same content
-    await using (var version = connection.CreateCommand())
-    {
-      version.CommandText = @"
-INSERT INTO permission_set_versions (name, version, permissions, origin)
-VALUES (@name, @version, @permissions, @origin)
-ON CONFLICT (name, version) DO NOTHING";
-      AddParameters(version,
-                    permissionSet);
-      if (await version.ExecuteNonQueryAsync(cancellationToken)
-                       .ConfigureAwait(false) == 0)
-      {
-        var stored = await GetPermissionSetVersionAsync(connection,
-                                                        permissionSet.Name,
-                                                        permissionSet.Version,
-                                                        cancellationToken)
-                       .ConfigureAwait(false);
-        if (stored is null || !stored.SameAs(permissionSet))
-        {
-          throw new PermissionSetVersionAlreadyExistsException($"Permission set {permissionSet.Name}@{permissionSet.Version} is already stored with other permissions");
-        }
-      }
-    }
-
     await using var current = connection.CreateCommand();
     current.CommandText = @"
-INSERT INTO permission_sets (name, version, permissions, origin)
-VALUES (@name, @version, @permissions, @origin)
-ON CONFLICT (name) DO UPDATE SET version = EXCLUDED.version, permissions = EXCLUDED.permissions, origin = EXCLUDED.origin";
+INSERT INTO permission_sets (name, permissions, origin)
+VALUES (@name, @permissions, @origin)
+ON CONFLICT (name) DO UPDATE SET permissions = EXCLUDED.permissions, origin = EXCLUDED.origin";
     AddParameters(current,
                   permissionSet);
     await current.ExecuteNonQueryAsync(cancellationToken)
                  .ConfigureAwait(false);
-  }
-
-  private static async Task<PermissionSetData?> GetPermissionSetVersionAsync(NpgsqlConnection  connection,
-                                                                             string            name,
-                                                                             int               version,
-                                                                             CancellationToken cancellationToken)
-  {
-    await foreach (var set in ReadPermissionSetsAsync(connection,
-                                                      "SELECT * FROM permission_set_versions WHERE name = @name AND version = @version",
-                                                      cmd =>
-                                                      {
-                                                        cmd.Parameters.AddWithValue("name",
-                                                                                    name);
-                                                        cmd.Parameters.AddWithValue("version",
-                                                                                    version);
-                                                      },
-                                                      cancellationToken)
-                     .ConfigureAwait(false))
-    {
-      return set;
-    }
-
-    return null;
   }
 
   private static async Task<long> GetGenerationAsync(NpgsqlConnection  connection,
@@ -372,8 +294,6 @@ ON CONFLICT (name) DO UPDATE SET version = EXCLUDED.version, permissions = EXCLU
   {
     cmd.Parameters.AddWithValue("name",
                                 permissionSet.Name);
-    cmd.Parameters.AddWithValue("version",
-                                permissionSet.Version);
     cmd.Parameters.AddWithValue("permissions",
                                 NpgsqlDbType.Array | NpgsqlDbType.Text,
                                 permissionSet.Permissions.ToArray());

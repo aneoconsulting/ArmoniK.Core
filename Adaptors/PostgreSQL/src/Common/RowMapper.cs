@@ -493,14 +493,12 @@ public sealed class RowMapper
                           reader.GetOrdinal("creation_date")));
 
   /// <summary>
-  ///   Map a data reader row to a PermissionSetData record, from the current sets or from their past versions, which
-  ///   have the same columns
+  ///   Map a data reader row to a PermissionSetData record
   /// </summary>
   /// <param name="reader">The data reader</param>
   /// <returns>The PermissionSetData record</returns>
   public static PermissionSetData MapToPermissionSetData(NpgsqlDataReader reader)
     => new(reader.GetString(reader.GetOrdinal("name")),
-           reader.GetInt32(reader.GetOrdinal("version")),
            GetStringArray(reader,
                           "permissions"),
            (AuthorizationOrigin)reader.GetInt32(reader.GetOrdinal("origin")));
