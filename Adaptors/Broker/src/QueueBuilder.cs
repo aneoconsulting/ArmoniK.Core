@@ -138,6 +138,9 @@ public class QueueBuilder : IDependencyInjectionBuildable
                     KeepAlivePingTimeout           = KeepAlivePingPeriod,
                     KeepAlivePingPolicy            = HttpKeepAlivePingPolicy.Always,
                     ConnectTimeout                 = ConnectTimeout,
+                    // The broker is a service of the deployment: an HTTP proxy of the environment must not
+                    // take its requests, nor resolve its name in its place.
+                    UseProxy = false,
                   };
 
     if (clientCertificates is not null)

@@ -91,6 +91,9 @@ public class Broker
   /// <summary>
   ///   How long retryable failures (backpressure, overload, restart, network) are retried before an
   ///   operation fails. Failures are absorbed here so that they do not consume task retries in Core.
+  ///   A host name that does not resolve, and a client certificate the broker refuses, are retried as
+  ///   network failures, which they cannot be told apart from; pulls that have not reached the broker for
+  ///   this duration fail, so that the agent stops instead of idling.
   /// </summary>
   public TimeSpan MaxRetryDuration { get; set; } = TimeSpan.FromMinutes(5);
 

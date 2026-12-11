@@ -16,6 +16,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -46,6 +47,10 @@ internal class PullQueueStorage : IPullQueueStorage
     => Protocol.MaxPriority;
 
   /// <inheritdoc />
+  /// <remarks>
+  ///   The leases of a batch are renewed from the pull on: dispose the enumerator, so that the messages not
+  ///   taken go back to the queue rather than stay renewed.
+  /// </remarks>
   public async IAsyncEnumerable<IQueueMessageHandler> PullMessagesAsync(string                                     partitionId,
                                                                         int                                        nbMessages,
                                                                         [EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -57,17 +62,17 @@ internal class PullQueueStorage : IPullQueueStorage
     // Every lease is renewed from now on: the Pollster may take the next message of the batch only once the
     // previous task is done, long after the lease of a message that nothing would renew in the meantime.
     var handlers = new List<QueueMessageHandler>(messages.Count);
-    foreach (var m in messages)
-    {
-      handlers.Add(new QueueMessageHandler(client_,
-                                           m,
-                                           lease,
-                                           logger_));
-    }
-
-    var given = 0;
+    var given    = 0;
     try
     {
+      foreach (var m in messages)
+      {
+        handlers.Add(new QueueMessageHandler(client_,
+                                             m,
+                                             lease,
+                                             logger_));
+      }
+
       while (given < handlers.Count)
       {
         given++;
@@ -76,13 +81,12 @@ internal class PullQueueStorage : IPullQueueStorage
     }
     finally
     {
-      // The caller stopped early: the messages it never got go back to the queue.
-      for (var i = given; i < handlers.Count; i++)
-      {
-        await handlers[i]
-              .DisposeAsync()
-              .ConfigureAwait(false);
-      }
+      // The caller stopped early: the messages it never got go back to the queue, together, so that an
+      // unreachable broker costs one lease rather than one per message.
+      await Task.WhenAll(handlers.Skip(given)
+                                 .Select(h => h.DisposeAsync()
+                                               .AsTask()))
+                .ConfigureAwait(false);
     }
   }
 

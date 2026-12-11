@@ -463,7 +463,7 @@ public class BrokerIntegrationTests
                                  .GetAsyncEnumerator();
     Assert.That(await batch.MoveNextAsync(),
                 Is.True);
-    var first = batch.Current;
+    await using var first = batch.Current;
     await Task.Delay(TimeSpan.FromSeconds(5));
     Assert.That(await PullAll(1,
                               1),
@@ -471,7 +471,7 @@ public class BrokerIntegrationTests
                 "the message not taken yet is renewed, not redelivered");
     Assert.That(await batch.MoveNextAsync(),
                 Is.True);
-    var second = batch.Current;
+    await using var second = batch.Current;
     Assert.That(new[]
                 {
                   first.TaskId,
