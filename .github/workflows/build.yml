@@ -424,9 +424,10 @@ jobs:
 
     - name: Install trivy
       if: ${{ env.REPOSITORY == github.repository }}
-      uses: taiki-e/install-action@019e22100565643c6890fe3f00da0b63017c1672 # v2
+      uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
       with:
         tool: trivy
+        fallback: none
 
     - name: Use GCR cache
       if: ${{ env.REPOSITORY == github.repository }}
