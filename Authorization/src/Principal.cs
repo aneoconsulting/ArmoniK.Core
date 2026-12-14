@@ -142,9 +142,7 @@ public sealed record Principal
   /// <param name="value">A name that reads as it compares, hence without lone surrogate</param>
   /// <returns>The name in normalization form C</returns>
   internal static string Normalize(string value)
-    => value.IsNormalized(NormalizationForm.FormC)
-         ? value
-         : value.Normalize(NormalizationForm.FormC);
+    => value.Normalize(NormalizationForm.FormC);
 
   /// <summary>
   ///   Parse a prefixed identifier
