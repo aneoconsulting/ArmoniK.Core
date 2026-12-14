@@ -84,6 +84,11 @@ public class AuthorizationReconciler
                                                   .ToDictionary(grant => grant.Id,
                                                                 StringComparer.Ordinal);
 
+    // Optimistic retry loop. The change is planned from a read, but ApplyAsync does not check that the stored grants
+    // and sets are still those that were read: another control plane reconciling at the same time, or a grant written
+    // through the API, can change them in between. So after each change, read again and plan again: the loop ends once
+    // the stored grants and sets match the configuration, so that the last plan, checked against what is really stored,
+    // is empty. It gives up after MaxChanges changes rather than chase writers that keep changing them.
     for (var written = 0;; written++)
     {
       var revision = await table_.GetConfigRevisionAsync(cancellationToken)
