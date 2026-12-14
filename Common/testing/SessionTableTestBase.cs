@@ -198,6 +198,10 @@ public class SessionTableTestBase
             "shared")]
   [TestCase("request.caller in session.delegatedTo",
             "delegated")]
+  [TestCase("grant.principal in session.sharedWith",
+            "shared")]
+  [TestCase("grant.principal in session.delegatedTo",
+            "delegated")]
   [TestCase("session.owner == request.caller && grant.principal in session.createdUnder",
             "owned")]
   [TestCase("session.owner == request.caller && \"role:other\" in session.createdUnder",
@@ -256,6 +260,7 @@ public class SessionTableTestBase
                                                                                        new List<string>
                                                                                        {
                                                                                          "oid:alice",
+                                                                                         "role:team",
                                                                                        }))
                         .ConfigureAwait(false);
       await SessionTable.UpdateOneSessionAsync(ids["delegated"],
@@ -264,6 +269,7 @@ public class SessionTableTestBase
                                                                                        new List<string>
                                                                                        {
                                                                                          "oid:alice",
+                                                                                         "role:team",
                                                                                        }))
                         .ConfigureAwait(false);
 

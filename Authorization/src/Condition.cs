@@ -194,6 +194,48 @@ public sealed record CallerInDelegatedTo : Term
 }
 
 /// <summary>
+///   <c>grant.principal in session.sharedWith</c>
+/// </summary>
+public sealed record GrantPrincipalInSharedWith : Term
+{
+  /// <inheritdoc />
+  public override bool ReadsSession
+    => true;
+
+  /// <inheritdoc />
+  public override bool Eval(SessionFacts? session,
+                            RequestFacts  request,
+                            string        grantPrincipal)
+    => session is not null && session.SharedWith.Contains(grantPrincipal,
+                                                          StringComparer.Ordinal);
+
+  /// <inheritdoc />
+  public override string Render(bool withLiterals)
+    => "grant.principal in session.sharedWith";
+}
+
+/// <summary>
+///   <c>grant.principal in session.delegatedTo</c>
+/// </summary>
+public sealed record GrantPrincipalInDelegatedTo : Term
+{
+  /// <inheritdoc />
+  public override bool ReadsSession
+    => true;
+
+  /// <inheritdoc />
+  public override bool Eval(SessionFacts? session,
+                            RequestFacts  request,
+                            string        grantPrincipal)
+    => session is not null && session.DelegatedTo.Contains(grantPrincipal,
+                                                           StringComparer.Ordinal);
+
+  /// <inheritdoc />
+  public override string Render(bool withLiterals)
+    => "grant.principal in session.delegatedTo";
+}
+
+/// <summary>
 ///   <c>request.partition == "Q"</c>
 /// </summary>
 /// <param name="Partition">The partition written in the grant</param>

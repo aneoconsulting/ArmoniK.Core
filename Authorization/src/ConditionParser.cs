@@ -23,7 +23,7 @@ namespace ArmoniK.Core.Authorization;
 ///   Strict parser of the condition grammar of the access model
 /// </summary>
 /// <remarks>
-///   Only the six forms of the access model are accepted, joined by <c>&amp;&amp;</c>. Types are checked and never
+///   Only the eight forms of the access model are accepted, joined by <c>&amp;&amp;</c>. Types are checked and never
 ///   coerced: a comparison between a value and a list is refused rather than evaluated to false. Literals are
 ///   double quoted, cannot be empty and cannot contain a double quote, a backslash or a control character.
 /// </remarks>
@@ -37,8 +37,9 @@ internal static class ConditionParser
   private const string RequestPartition    = "request.partition";
   private const string GrantPrincipal      = "grant.principal";
 
-  private const string SupportedForms = "session.owner == request.caller, \"P\" in session.createdUnder, grant.principal in session.createdUnder, " +
-                                        "request.caller in session.sharedWith, request.caller in session.delegatedTo, request.partition == \"Q\"";
+  private const string SupportedForms = "session.owner == request.caller, \"P\" in session.createdUnder, grant.principal in session.createdUnder, "            +
+                                        "request.caller in session.sharedWith, grant.principal in session.sharedWith, request.caller in session.delegatedTo, " +
+                                        "grant.principal in session.delegatedTo, request.partition == \"Q\"";
 
   private static readonly Dictionary<string, bool> AttributeIsList = new()
                                                                      {
@@ -116,10 +117,12 @@ internal static class ConditionParser
     return (left.Kind, left.Text, op.Kind, right.Kind, right.Text) switch
            {
              (TokenKind.Identifier, SessionOwner, TokenKind.Equal, TokenKind.Identifier, RequestCaller) => new OwnerIsCaller(),
-             (TokenKind.String, var p, TokenKind.In, TokenKind.Identifier, SessionCreatedUnder) => new LiteralInCreatedUnder(p),
+             (TokenKind.String, var p, TokenKind.In, TokenKind.Identifier, SessionCreatedUnder) => new LiteralInCreatedUnder(Principal.Normalize(p)),
              (TokenKind.Identifier, GrantPrincipal, TokenKind.In, TokenKind.Identifier, SessionCreatedUnder) => new GrantPrincipalInCreatedUnder(),
              (TokenKind.Identifier, RequestCaller, TokenKind.In, TokenKind.Identifier, SessionSharedWith) => new CallerInSharedWith(),
              (TokenKind.Identifier, RequestCaller, TokenKind.In, TokenKind.Identifier, SessionDelegatedTo) => new CallerInDelegatedTo(),
+             (TokenKind.Identifier, GrantPrincipal, TokenKind.In, TokenKind.Identifier, SessionSharedWith) => new GrantPrincipalInSharedWith(),
+             (TokenKind.Identifier, GrantPrincipal, TokenKind.In, TokenKind.Identifier, SessionDelegatedTo) => new GrantPrincipalInDelegatedTo(),
              (TokenKind.Identifier, RequestPartition, TokenKind.Equal, TokenKind.String, var q) => new PartitionIs(q),
              _ => throw new InvalidConditionException($"'{Display(left)} {op.Text} {Display(right)}' is not a supported form; supported forms are: {SupportedForms}"),
            };

@@ -27,7 +27,8 @@ namespace ArmoniK.Core.Authorization;
 /// </summary>
 /// <remarks>
 ///   Checked by code point rather than by UTF-16 unit, so that characters outside the BMP are seen. Normalization is
-///   not required: identity providers and certificate authorities may issue decomposed names.
+///   not required: identity providers and certificate authorities may issue decomposed names, which principals then put
+///   in normalization form C.
 /// </remarks>
 internal static class VisibleText
 {

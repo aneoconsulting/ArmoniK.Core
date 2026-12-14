@@ -50,6 +50,10 @@ public class ConditionTests
             typeof(CallerInSharedWith))]
   [TestCase("request.caller in session.delegatedTo",
             typeof(CallerInDelegatedTo))]
+  [TestCase("grant.principal in session.sharedWith",
+            typeof(GrantPrincipalInSharedWith))]
+  [TestCase("grant.principal in session.delegatedTo",
+            typeof(GrantPrincipalInDelegatedTo))]
   [TestCase("request.partition == \"research\"",
             typeof(PartitionIs))]
   public void EachFormParses(string text,
@@ -209,6 +213,8 @@ public class ConditionTests
                            "grant.principal in session.createdUnder",
                            "request.caller in session.sharedWith",
                            "request.caller in session.delegatedTo",
+                           "grant.principal in session.sharedWith",
+                           "grant.principal in session.delegatedTo",
                          })
     {
       Assert.That(Condition.Parse(text)
@@ -220,6 +226,29 @@ public class ConditionTests
                   text);
     }
   }
+
+  [Test]
+  public void APrincipalLiteralIsNormalized()
+  {
+    var condition = Condition.Parse("\"role:e\u0301quipe\" in session.createdUnder");
+
+    Assert.That(condition.Terms[0],
+                Is.EqualTo(new LiteralInCreatedUnder("role:\u00E9quipe")));
+    Assert.That(condition.Eval(new SessionFacts(null,
+                                                ["role:\u00E9quipe"],
+                                                [],
+                                                []),
+                               new RequestFacts(Caller,
+                                                null),
+                               GrantPrincipal),
+                Is.True);
+  }
+
+  [Test]
+  public void APartitionLiteralIsNotNormalized()
+    => Assert.That(Condition.Parse("request.partition == \"e\u0301\"")
+                            .Terms[0],
+                   Is.EqualTo(new PartitionIs("e\u0301")));
 
   [Test]
   public void ASessionWithoutOwnerIsOwnedByNobody()
@@ -264,14 +293,14 @@ public class ConditionTests
       }
     }
 
-    // 5 session terms, conjunctions of 1 to 3 distinct terms, 2^5 sessions
+    // 7 session terms, conjunctions of 1 to 3 distinct terms, 2^7 sessions
     Assert.That(checkedPairs,
-                Is.EqualTo((5 + 10 + 10) * 32));
+                Is.EqualTo((7 + 21 + 35) * 128));
   }
 
   private static IEnumerable<(SessionFacts, StoredSession)> Sessions()
   {
-    for (var mask = 0; mask < 32; mask++)
+    for (var mask = 0; mask < 128; mask++)
     {
       var owner = (mask & 1) != 0
                     ? Caller
@@ -287,21 +316,30 @@ public class ConditionTests
         createdUnder.Add(GrantPrincipal);
       }
 
-      var sharedWith = (mask & 8) != 0
-                         ? new List<string>
-                           {
-                             Caller,
-                           }
-                         : new List<string>
-                           {
-                             "oid:bob",
-                           };
-      var delegatedTo = (mask & 16) != 0
-                          ? new List<string>
-                            {
-                              Caller,
-                            }
-                          : new List<string>();
+      var sharedWith = new List<string>
+                       {
+                         "oid:bob",
+                       };
+      if ((mask & 8) != 0)
+      {
+        sharedWith.Add(Caller);
+      }
+
+      if ((mask & 32) != 0)
+      {
+        sharedWith.Add(GrantPrincipal);
+      }
+
+      var delegatedTo = new List<string>();
+      if ((mask & 16) != 0)
+      {
+        delegatedTo.Add(Caller);
+      }
+
+      if ((mask & 64) != 0)
+      {
+        delegatedTo.Add(GrantPrincipal);
+      }
 
       yield return (new SessionFacts(owner,
                                      createdUnder,
@@ -320,6 +358,8 @@ public class ConditionTests
     "grant.principal in session.createdUnder",
     "request.caller in session.sharedWith",
     "request.caller in session.delegatedTo",
+    "grant.principal in session.sharedWith",
+    "grant.principal in session.delegatedTo",
     "request.partition == \"q\"",
   };
 

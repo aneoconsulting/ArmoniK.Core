@@ -122,6 +122,12 @@ public static class SessionPredicate
          CallerInDelegatedTo => Contains(fields.DelegatedTo,
                                          parameter,
                                          caller),
+         GrantPrincipalInSharedWith => Contains(fields.SharedWith,
+                                                parameter,
+                                                grantPrincipal),
+         GrantPrincipalInDelegatedTo => Contains(fields.DelegatedTo,
+                                                 parameter,
+                                                 grantPrincipal),
          PartitionIs => Expression.Constant(false),
          _           => throw new ArgumentOutOfRangeException(nameof(term)),
        };

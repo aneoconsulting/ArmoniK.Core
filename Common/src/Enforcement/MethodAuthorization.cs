@@ -414,7 +414,7 @@ public static class MethodAuthorization
                                                                                                     // Its dependencies arrive within the stream: not supported while authorization is enabled
                                                                                                     [(nameof(GrpcSubmitterService),
                                                                                                       nameof(GrpcSubmitterService.CreateLargeTasks))] =
-                                                                                                      Unsupported("submit tasks with Tasks.SubmitTasks"),
+                                                                                                      Unsupported("declare results with Results.CreateResultsMetadata, upload their data with Results.UploadData, then submit tasks with Tasks.SubmitTasks"),
                                                                                                     // Their filters may name no session or several: not supported while authorization is enabled
                                                                                                     [(nameof(GrpcSubmitterService),
                                                                                                       nameof(GrpcSubmitterService.CancelTasks))] =

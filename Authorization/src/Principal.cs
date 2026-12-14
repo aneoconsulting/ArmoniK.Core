@@ -17,6 +17,7 @@
 
 using System;
 using System.Diagnostics.CodeAnalysis;
+using System.Text;
 
 namespace ArmoniK.Core.Authorization;
 
@@ -42,7 +43,7 @@ public enum PrincipalKind
 ///   A prefixed identifier: whoever makes a request, and whoever rights are given to
 /// </summary>
 /// <remarks>
-///   Comparison is ordinal and no case is folded.
+///   Names are put in Unicode normalization form C, then compared ordinally; no case is folded.
 /// </remarks>
 public sealed record Principal
 {
@@ -129,10 +130,21 @@ public sealed record Principal
       return false;
     }
 
-    principal = new Principal(value,
+    principal = new Principal(Normalize(value),
                               kind);
     return true;
   }
+
+  /// <summary>
+  ///   Put a valid name in Unicode normalization form C, so that the precomposed and decomposed spellings of a name,
+  ///   which read the same, compare equal
+  /// </summary>
+  /// <param name="value">A name that reads as it compares, hence without lone surrogate</param>
+  /// <returns>The name in normalization form C</returns>
+  internal static string Normalize(string value)
+    => value.IsNormalized(NormalizationForm.FormC)
+         ? value
+         : value.Normalize(NormalizationForm.FormC);
 
   /// <summary>
   ///   Parse a prefixed identifier

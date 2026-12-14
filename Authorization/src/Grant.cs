@@ -96,12 +96,14 @@ public static class GrantValidator
                    set,
                    condition);
 
-    if (principal.Kind == PrincipalKind.Everyone && condition.Terms.Any(term => term is GrantPrincipalInCreatedUnder) &&
-        !condition.Terms.Any(term => term is OwnerIsCaller or CallerInSharedWith or CallerInDelegatedTo))
+    if (principal.Kind == PrincipalKind.Everyone &&
+        condition.Terms.FirstOrDefault(term => term is GrantPrincipalInCreatedUnder or GrantPrincipalInSharedWith or GrantPrincipalInDelegatedTo) is
+        {
+        } grantTerm && !condition.Terms.Any(term => term is OwnerIsCaller or CallerInSharedWith or CallerInDelegatedTo))
     {
       throw Refuse(definition,
                    InvalidGrantKind.Overreaching,
-                   "a grant for '*' tests grant.principal in session.createdUnder without a term on the caller, so it would give every caller every session created under '*'");
+                   $"a grant for '*' tests {grantTerm.Render(true)} without a term on the caller, so it would give every caller every session that names '*' there");
     }
 
     return new Grant(definition.Id,

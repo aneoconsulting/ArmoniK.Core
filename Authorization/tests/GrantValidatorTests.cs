@@ -370,12 +370,14 @@ public class GrantValidatorTests
                      null,
                      InvalidGrantKind.Unreachable);
 
-  [Test]
-  public void EveryoneTestingItsOwnPrincipalAloneIsOverreaching()
+  [TestCase("grant.principal in session.createdUnder")]
+  [TestCase("grant.principal in session.sharedWith")]
+  [TestCase("grant.principal in session.delegatedTo")]
+  public void EveryoneTestingItsOwnPrincipalAloneIsOverreaching(string condition)
   {
     AssertRefused("*",
                   "session-view",
-                  "grant.principal in session.createdUnder",
+                  condition,
                   InvalidGrantKind.Overreaching);
     Assert.That(() => Validate("*",
                                "session-own",
@@ -383,7 +385,21 @@ public class GrantValidatorTests
                 Throws.Nothing);
     Assert.That(() => Validate("role:team",
                                "session-view",
-                               "grant.principal in session.createdUnder"),
+                               condition),
                 Throws.Nothing);
+  }
+
+  [Test]
+  public void PrecomposedAndDecomposedNamesAreTheSamePrincipal()
+  {
+    var decomposed = Principal.Parse("role:e\u0301quipe");
+
+    Assert.That(decomposed.Value,
+                Is.EqualTo("role:\u00E9quipe"));
+    Assert.That(decomposed,
+                Is.EqualTo(Principal.Parse("role:\u00E9quipe")));
+    Assert.That(Principal.FromCertificate("Ange\u0301lique")
+                         .Value,
+                Is.EqualTo("cn:Ang\u00E9lique"));
   }
 }
