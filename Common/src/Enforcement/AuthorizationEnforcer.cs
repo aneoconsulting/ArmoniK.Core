@@ -538,25 +538,19 @@ public class AuthorizationEnforcer
     // The tasks and results the request names, resolved to the sessions they belong to: throws on a refusal
     async Task<HashSet<string>> ResolveSessionIdsAsync()
     {
-      var sessionIds = new HashSet<string>(StringComparer.Ordinal);
+      var sessionIds = targets.ListedSessionIds.ToHashSet(StringComparer.Ordinal);
 
       if (targets.SessionId is not null)
       {
         sessionIds.Add(targets.SessionId);
       }
 
-      sessionIds.UnionWith(targets.ListedSessionIds);
-
       if (targets.TaskIds.Count != 0)
       {
         var ids = targets.TaskIds.Distinct()
                          .ToList();
         var found = await taskTable_.FindTasksAsync(task => ids.Contains(task.TaskId),
-                                                    task => new
-                                                            {
-                                                              task.TaskId,
-                                                              task.SessionId,
-                                                            },
+                                                    task => task.SessionId,
                                                     cancellationToken)
                                     .ToListAsync(cancellationToken)
                                     .ConfigureAwait(false);
@@ -571,7 +565,7 @@ public class AuthorizationEnforcer
           throw NotFound(targets);
         }
 
-        sessionIds.UnionWith(found.Select(task => task.SessionId));
+        sessionIds.UnionWith(found);
       }
 
       var resultIds = targets.ResultIds.Concat(targets.ReferencedResultIds)
@@ -632,6 +626,8 @@ public class AuthorizationEnforcer
         throw NotFound(targets);
       }
 
+      // targets.SessionId is in sessionIds: a second session means that a task or a result named next to it belongs to
+      // another session
       if (targets.SessionId is not null && sessionIds.Count > 1)
       {
         Refuse(service,

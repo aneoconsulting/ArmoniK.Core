@@ -201,14 +201,6 @@ public class AuthorizationTable : IAuthorizationTable
         .ConfigureAwait(false);
     }
 
-    foreach (var set in change.SetChanges)
-    {
-      await SetPermissionSetAsync(connection,
-                                  set,
-                                  cancellationToken)
-        .ConfigureAwait(false);
-    }
-
     if (change.SetDeletions.Count != 0)
     {
       await ExecuteAsync(connection,
@@ -216,6 +208,14 @@ public class AuthorizationTable : IAuthorizationTable
                          cmd => cmd.Parameters.AddWithValue("names",
                                                             change.SetDeletions.ToArray()),
                          cancellationToken)
+        .ConfigureAwait(false);
+    }
+
+    foreach (var set in change.SetChanges)
+    {
+      await SetPermissionSetAsync(connection,
+                                  set,
+                                  cancellationToken)
         .ConfigureAwait(false);
     }
 

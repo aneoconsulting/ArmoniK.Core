@@ -18,6 +18,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -102,23 +103,33 @@ public class AuthorizationTable : IAuthorizationTable
   }
 
   /// <inheritdoc />
-  public IAsyncEnumerable<GrantData> ListGrantsAsync(CancellationToken cancellationToken = default)
+  public async IAsyncEnumerable<GrantData> ListGrantsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
   {
+    // Iterated, so that the activity spans the reading of the documents rather than ending before it
     using var activity = activitySource_.StartActivity();
-    return grants_.Get()
-                  .FindAsync(FilterDefinition<GrantData>.Empty,
-                             cancellationToken: cancellationToken)
-                  .ToAsyncEnumerable(cancellationToken);
+    await foreach (var item in grants_.Get()
+                                      .FindAsync(FilterDefinition<GrantData>.Empty,
+                                                 cancellationToken: cancellationToken)
+                                      .ToAsyncEnumerable(cancellationToken)
+                                      .ConfigureAwait(false))
+    {
+      yield return item;
+    }
   }
 
   /// <inheritdoc />
-  public IAsyncEnumerable<PermissionSetData> ListPermissionSetsAsync(CancellationToken cancellationToken = default)
+  public async IAsyncEnumerable<PermissionSetData> ListPermissionSetsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
   {
+    // Iterated, so that the activity spans the reading of the documents rather than ending before it
     using var activity = activitySource_.StartActivity();
-    return sets_.Get()
-                .FindAsync(FilterDefinition<PermissionSetData>.Empty,
-                           cancellationToken: cancellationToken)
-                .ToAsyncEnumerable(cancellationToken);
+    await foreach (var item in sets_.Get()
+                                    .FindAsync(FilterDefinition<PermissionSetData>.Empty,
+                                               cancellationToken: cancellationToken)
+                                    .ToAsyncEnumerable(cancellationToken)
+                                    .ConfigureAwait(false))
+    {
+      yield return item;
+    }
   }
 
   /// <inheritdoc />
@@ -190,13 +201,6 @@ public class AuthorizationTable : IAuthorizationTable
       return null;
     }
 
-    foreach (var set in change.SetChanges)
-    {
-      await SetPermissionSetAsync(set,
-                                  cancellationToken)
-        .ConfigureAwait(false);
-    }
-
     if (change.SetDeletions.Count != 0)
     {
       await sets_.Get()
@@ -204,6 +208,13 @@ public class AuthorizationTable : IAuthorizationTable
                                                                         change.SetDeletions),
                                   cancellationToken)
                  .ConfigureAwait(false);
+    }
+
+    foreach (var set in change.SetChanges)
+    {
+      await SetPermissionSetAsync(set,
+                                  cancellationToken)
+        .ConfigureAwait(false);
     }
 
     if (await LaterRevisionAsync(change.Revision,

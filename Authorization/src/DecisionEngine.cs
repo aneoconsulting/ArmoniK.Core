@@ -246,7 +246,7 @@ public sealed class DecisionEngine
 
     var required     = Permission.SessionCreate;
     var held         = Held(caller);
-    var allowing     = new List<Grant>();
+    var allowing     = new Dictionary<string, Grant>(StringComparer.Ordinal);
     var createdUnder = new List<string>();
 
     foreach (var partition in partitions)
@@ -266,13 +266,17 @@ public sealed class DecisionEngine
                                            []);
       }
 
-      allowing.AddRange(pass);
+      foreach (var grant in pass)
+      {
+        allowing.TryAdd(grant.Id,
+                        grant);
+      }
+
       createdUnder.AddRange(pass.Select(grant => grant.Principal.Value));
     }
 
-    return new SessionCreationDecision(Decision.Allow(allowing.DistinctBy(grant => grant.Id)
-                                                              .OrderBy(grant => grant.Id,
-                                                                       StringComparer.Ordinal)
+    return new SessionCreationDecision(Decision.Allow(allowing.Values.OrderBy(grant => grant.Id,
+                                                                              StringComparer.Ordinal)
                                                               .ToList()),
                                        createdUnder.Distinct(StringComparer.Ordinal)
                                                    .ToList());

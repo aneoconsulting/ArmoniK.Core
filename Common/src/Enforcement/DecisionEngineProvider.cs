@@ -289,7 +289,9 @@ public static class AuthorizationConfiguration
   /// <exception cref="InvalidOperationException">A grant has no identifier, or two grants share one</exception>
   public static IReadOnlyList<GrantDefinition> Grants(IEnumerable<GrantOption> configured)
   {
-    var grants = configured.Select(option => new GrantDefinition(option.Id,
+    var grants = configured.Select(option => new GrantDefinition(string.IsNullOrWhiteSpace(option.Id)
+                                                                   ? throw new InvalidOperationException("A grant of the configuration has no identifier")
+                                                                   : option.Id,
                                                                  option.Principal,
                                                                  option.PermissionSet,
                                                                  // A blank condition is stored as none, so that a grant without condition has one spelling
@@ -297,11 +299,6 @@ public static class AuthorizationConfiguration
                                                                    ? null
                                                                    : option.Condition))
                            .ToList();
-
-    if (grants.Any(grant => string.IsNullOrWhiteSpace(grant.Id)))
-    {
-      throw new InvalidOperationException("A grant of the configuration has no identifier");
-    }
 
     var duplicates = grants.GroupBy(grant => grant.Id,
                                     StringComparer.Ordinal)

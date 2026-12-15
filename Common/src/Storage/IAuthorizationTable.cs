@@ -77,7 +77,7 @@ public record PermissionSetData(string              Name,
 /// <summary>
 ///   A change of the stored grants and permission sets, written in this order so that a change read partly written
 ///   allows nothing that neither the grants before it nor those after it allow: grants deleted first, then permission
-///   sets, then grants created
+///   sets (deleted, then written), then grants created
 /// </summary>
 /// <param name="Revision">Revision of the configuration the change comes from</param>
 /// <param name="GrantDeletions">Identifiers of the grants to delete, including the grants changed</param>

@@ -118,14 +118,14 @@ public class AuthorizationTable : IAuthorizationTable
         grants_.Remove(grant);
       }
 
-      foreach (var set in change.SetChanges)
-      {
-        sets_[set.Name] = set;
-      }
-
       foreach (var set in change.SetDeletions)
       {
         sets_.Remove(set);
+      }
+
+      foreach (var set in change.SetChanges)
+      {
+        sets_[set.Name] = set;
       }
 
       foreach (var grant in change.GrantCreations)
