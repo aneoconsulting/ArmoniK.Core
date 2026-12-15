@@ -186,7 +186,7 @@ public class StoredDecisionEngineProviderTest
     grants_.Add(new GrantData(id,
                               "role:team",
                               "session-view",
-                              null,
+                              "",
                               AuthorizationOrigin.Config,
                               DateTime.UtcNow));
 
@@ -521,7 +521,7 @@ public class StoredDecisionEngineProviderTest
     grants_.Add(new GrantData("b",
                               "role:team",
                               malformed.Name,
-                              null,
+                              "",
                               AuthorizationOrigin.Api,
                               DateTime.UtcNow));
 

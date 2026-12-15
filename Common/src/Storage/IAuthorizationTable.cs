@@ -43,13 +43,13 @@ public enum AuthorizationOrigin
 /// <param name="GrantId">Identifier of the grant</param>
 /// <param name="Principal">Prefixed principal the grant is for, or <c>*</c></param>
 /// <param name="PermissionSet">Name of the permission set given</param>
-/// <param name="Condition">Text of the condition, null for a grant without condition</param>
+/// <param name="Condition">Text of the condition, empty for a grant without condition</param>
 /// <param name="Origin">Who wrote the grant</param>
 /// <param name="CreationDate">When the grant was written</param>
 public record GrantData(string              GrantId,
                         string              Principal,
                         string              PermissionSet,
-                        string?             Condition,
+                        string              Condition,
                         AuthorizationOrigin Origin,
                         DateTime            CreationDate)
 {
@@ -61,7 +61,7 @@ public record GrantData(string              GrantId,
     => new(GrantId,
            Principal,
            PermissionSet,
-           Condition ?? "");
+           Condition);
 }
 
 /// <summary>

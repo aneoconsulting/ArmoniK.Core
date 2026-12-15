@@ -212,10 +212,7 @@ public class AuthorizationReconciler
                                       .Select(grant => new GrantData(grant.Id,
                                                                      grant.Principal,
                                                                      grant.PermissionSet,
-                                                                     // A grant without condition is stored without one
-                                                                     grant.Condition.Length == 0
-                                                                       ? null
-                                                                       : grant.Condition,
+                                                                     grant.Condition,
                                                                      AuthorizationOrigin.Config,
                                                                      now))
                                       .ToList();

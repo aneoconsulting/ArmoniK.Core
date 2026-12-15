@@ -333,7 +333,7 @@ public class AuthorizationReconcilerTestBase
                                                       new GrantData("later",
                                                                     "role:team",
                                                                     "session-view",
-                                                                    null,
+                                                                    "",
                                                                     AuthorizationOrigin.Config,
                                                                     DateTime.UtcNow),
                                                     ]),
@@ -472,7 +472,7 @@ public class AuthorizationReconcilerTestBase
                                  new GrantData("api",
                                                "role:ops",
                                                "session-view",
-                                               null,
+                                               "",
                                                AuthorizationOrigin.Api,
                                                DateTime.UtcNow),
                                ])
@@ -603,7 +603,7 @@ public class AuthorizationReconcilerTestBase
                                  new GrantData("api",
                                                "role:lead",
                                                "team-reader",
-                                               null,
+                                               "",
                                                AuthorizationOrigin.Api,
                                                DateTime.UtcNow),
                                ])
@@ -688,7 +688,7 @@ public class AuthorizationReconcilerTestBase
                                  new GrantData("api",
                                                "role:ops",
                                                "ops",
-                                               null,
+                                               "",
                                                AuthorizationOrigin.Api,
                                                DateTime.UtcNow),
                                ])

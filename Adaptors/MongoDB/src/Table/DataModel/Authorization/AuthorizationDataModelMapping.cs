@@ -59,7 +59,7 @@ public class GrantDataModelMapping : IMongoDataModelMapping<GrantData>
                                                  cm.MapProperty(nameof(GrantData.PermissionSet))
                                                    .SetDefaultValue((object?)null);
                                                  cm.MapProperty(nameof(GrantData.Condition))
-                                                   .SetDefaultValue((object?)null);
+                                                   .SetDefaultValue("");
                                                  // Api when missing: such a grant is never deleted nor rewritten by the reconciliation
                                                  cm.MapProperty(nameof(GrantData.Origin))
                                                    .SetDefaultValue(AuthorizationOrigin.Api);
@@ -69,7 +69,8 @@ public class GrantDataModelMapping : IMongoDataModelMapping<GrantData>
                                                  cm.MapCreator(model => new GrantData(model.GrantId,
                                                                                       model.Principal,
                                                                                       model.PermissionSet,
-                                                                                      model.Condition,
+                                                                                      // A grant stored with a null condition has none
+                                                                                      model.Condition ?? "",
                                                                                       model.Origin,
                                                                                       model.CreationDate));
                                                });

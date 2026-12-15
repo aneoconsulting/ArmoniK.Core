@@ -207,7 +207,7 @@ ON CONFLICT (grant_id) DO UPDATE SET principal = EXCLUDED.principal, permission_
                                                        grant.PermissionSet);
                            cmd.Parameters.AddWithValue("condition",
                                                        NpgsqlDbType.Text,
-                                                       (object?)grant.Condition ?? DBNull.Value);
+                                                       grant.Condition);
                            cmd.Parameters.AddWithValue("origin",
                                                        (int)grant.Origin);
                            cmd.Parameters.AddWithValue("creation_date",

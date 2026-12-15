@@ -485,8 +485,9 @@ public sealed class RowMapper
     => new(reader.GetString(reader.GetOrdinal("grant_id")),
            reader.GetString(reader.GetOrdinal("principal")),
            reader.GetString(reader.GetOrdinal("permission_set")),
+           // A grant stored without condition has none
            reader.IsDBNull(reader.GetOrdinal("condition"))
-             ? null
+             ? ""
              : reader.GetString(reader.GetOrdinal("condition")),
            (AuthorizationOrigin)reader.GetInt32(reader.GetOrdinal("origin")),
            GetUtcDateTime(reader,

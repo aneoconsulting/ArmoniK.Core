@@ -99,7 +99,7 @@ public class AuthorizationTableTestBase
     => new(id,
            "role:team",
            "session-view",
-           null,
+           "",
            AuthorizationOrigin.Config,
            Date);
 
@@ -126,7 +126,7 @@ public class AuthorizationTableTestBase
       var admin = new GrantData("admin",
                                 "role:platform",
                                 "cluster-admin",
-                                null,
+                                "",
                                 AuthorizationOrigin.Api,
                                 Date);
 

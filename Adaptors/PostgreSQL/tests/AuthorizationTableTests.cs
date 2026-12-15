@@ -62,7 +62,7 @@ public class AuthorizationTableTests : AuthorizationTableTestBase
     => new(id,
            "role:team",
            "session-view",
-           null,
+           "",
            AuthorizationOrigin.Config,
            Date);
 
