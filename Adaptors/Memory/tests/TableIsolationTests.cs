@@ -195,7 +195,9 @@ public class TableIsolationTests
                      };
     var options = CreateOptions();
     var sessionId = await sessionTable_!.SetSessionDataAsync(partitions,
-                                                             options);
+                                                             options,
+                                                             null,
+                                                             []);
     partitions.Add("mutated");
     options.Options["key"] = "mutated";
 

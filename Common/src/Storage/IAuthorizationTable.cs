@@ -61,7 +61,7 @@ public record GrantData(string              GrantId,
     => new(GrantId,
            Principal,
            PermissionSet,
-           Condition);
+           Condition ?? "");
 }
 
 /// <summary>

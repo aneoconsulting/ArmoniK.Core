@@ -294,9 +294,9 @@ public static class AuthorizationConfiguration
                                                                    : option.Id,
                                                                  option.Principal,
                                                                  option.PermissionSet,
-                                                                 // A blank condition is stored as none, so that a grant without condition has one spelling
+                                                                 // A blank condition is none, so that a grant without condition has one spelling
                                                                  string.IsNullOrWhiteSpace(option.Condition)
-                                                                   ? null
+                                                                   ? ""
                                                                    : option.Condition))
                            .ToList();
 

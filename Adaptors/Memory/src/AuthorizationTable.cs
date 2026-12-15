@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -28,11 +29,13 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 namespace ArmoniK.Core.Adapters.Memory;
 
 /// <inheritdoc />
-/// <remarks>Every access holds one lock, so that a change is written and read whole</remarks>
-public class AuthorizationTable : IAuthorizationTable
+/// <remarks>
+///   Every access holds one lock, so that a change is written and read whole; reads share it, since writes are rare
+/// </remarks>
+public sealed class AuthorizationTable : IAuthorizationTable, IDisposable
 {
   private readonly Dictionary<string, GrantData>         grants_ = new();
-  private readonly Lock                                  lock_   = new();
+  private readonly ReaderWriterLockSlim                  lock_   = new();
   private readonly Dictionary<string, PermissionSetData> sets_   = new();
   private          long                                  generation_;
   private          bool                                  isInitialized_;
@@ -54,29 +57,44 @@ public class AuthorizationTable : IAuthorizationTable
   /// <inheritdoc />
   public Task<int> GetConfigRevisionAsync(CancellationToken cancellationToken = default)
   {
-    lock (lock_)
+    lock_.EnterReadLock();
+    try
     {
       return Task.FromResult(revision_);
+    }
+    finally
+    {
+      lock_.ExitReadLock();
     }
   }
 
   /// <inheritdoc />
   public Task<long> GetGenerationAsync(CancellationToken cancellationToken = default)
   {
-    lock (lock_)
+    lock_.EnterReadLock();
+    try
     {
       return Task.FromResult(generation_);
+    }
+    finally
+    {
+      lock_.ExitReadLock();
     }
   }
 
   /// <inheritdoc />
   public Task<AuthorizationSnapshot> ReadAsync(CancellationToken cancellationToken = default)
   {
-    lock (lock_)
+    lock_.EnterReadLock();
+    try
     {
       return Task.FromResult(new AuthorizationSnapshot(generation_,
                                                        sets_.Values.ToList(),
                                                        grants_.Values.ToList()));
+    }
+    finally
+    {
+      lock_.ExitReadLock();
     }
   }
 
@@ -84,7 +102,8 @@ public class AuthorizationTable : IAuthorizationTable
   public Task<long?> ApplyAsync(AuthorizationChange change,
                                 CancellationToken   cancellationToken = default)
   {
-    lock (lock_)
+    lock_.EnterWriteLock();
+    try
     {
       if (revision_ > change.Revision)
       {
@@ -115,5 +134,13 @@ public class AuthorizationTable : IAuthorizationTable
 
       return Task.FromResult<long?>(++generation_);
     }
+    finally
+    {
+      lock_.ExitWriteLock();
+    }
   }
+
+  /// <inheritdoc />
+  public void Dispose()
+    => lock_.Dispose();
 }

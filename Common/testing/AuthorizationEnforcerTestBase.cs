@@ -158,7 +158,7 @@ public class AuthorizationEnforcerTestBase
                                      new GrantDefinition("platform",
                                                          "role:platform-team",
                                                          "cluster-admin",
-                                                         null),
+                                                         ""),
                                      new GrantDefinition("audit-team",
                                                          "role:auditor",
                                                          "team-lister",

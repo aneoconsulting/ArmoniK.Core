@@ -1777,7 +1777,9 @@ public class TaskHandlerTest
                                                                                "",
                                                                                "",
                                                                                "",
-                                                                               ""))
+                                                                               ""),
+                                                               null,
+                                                               [])
                              .ConfigureAwait(false);
 
     var acquired = await testServiceProvider.TaskHandler.AcquireTask()
@@ -1843,7 +1845,9 @@ public class TaskHandlerTest
                                                                                "",
                                                                                "",
                                                                                "",
-                                                                               ""))
+                                                                               ""),
+                                                               null,
+                                                               [])
                              .ConfigureAwait(false);
 
     var acquired = await testServiceProvider.TaskHandler.AcquireTask()

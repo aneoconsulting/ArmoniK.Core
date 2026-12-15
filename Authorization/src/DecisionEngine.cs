@@ -142,8 +142,8 @@ public sealed class DecisionEngine
     {
       try
       {
-        grants.Add(GrantValidator.Validate(definition,
-                                           permissionSets));
+        grants.Add(GrantValidator.Parse(definition,
+                                        permissionSets));
       }
       catch (InvalidGrantException e)
       {
@@ -205,20 +205,30 @@ public sealed class DecisionEngine
   {
     var request = new RequestFacts(caller.Identity.Value,
                                    null);
-    var surviving = Held(caller)
-                    .Where(grant => Holds(grant,
-                                          session,
-                                          request))
-                    .ToList();
+    var visible  = false;
+    var allowing = new List<Grant>();
 
-    if (!surviving.Any(grant => grant.PermissionSet.Permissions.Any(permission => permission.MakesSessionVisible)))
+    foreach (var grant in Held(caller))
+    {
+      if (!Holds(grant,
+                 session,
+                 request))
+      {
+        continue;
+      }
+
+      visible |= grant.PermissionSet.Permissions.Any(permission => permission.MakesSessionVisible);
+      if (grant.PermissionSet.Permissions.Contains(required))
+      {
+        allowing.Add(grant);
+      }
+    }
+
+    if (!visible)
     {
       return Decision.Deny(DecisionOutcome.NotFound,
                            DenialReason.NotVisible);
     }
-
-    var allowing = surviving.Where(grant => grant.PermissionSet.Permissions.Contains(required))
-                            .ToList();
 
     return allowing.Count == 0
              ? Decision.Deny(DecisionOutcome.Forbidden,
@@ -376,10 +386,7 @@ public sealed class DecisionEngine
                                      .OrderBy(name => name,
                                               StringComparer.Ordinal)
                                      .ToList(),
-                                 held.SelectMany(grant => grant.PermissionSet.Permissions.Select(permission => permission.Name + "@" + (grant.Condition.IsAlways
-                                                                                                                                          ? "cluster"
-                                                                                                                                          : grant.Condition
-                                                                                                                                                 .Render(withLiterals))))
+                                 held.SelectMany(grant => grant.PermissionSet.Permissions.Select(permission => permission.Name + "@" + grant.Render(withLiterals)))
                                      .Distinct(StringComparer.Ordinal)
                                      .OrderBy(entry => entry,
                                               StringComparer.Ordinal)

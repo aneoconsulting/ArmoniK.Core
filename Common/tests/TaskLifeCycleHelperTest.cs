@@ -136,6 +136,8 @@ public class TaskLifeCycleHelperTest
                                                    Partition,
                                                  },
                                                  Options.ToTaskOptions(),
+                                                 null,
+                                                 [],
                                                  CancellationToken.None)
                             .Result;
 

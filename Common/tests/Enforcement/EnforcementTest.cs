@@ -491,7 +491,7 @@ public class AuthorizationConfigurationTest
                                                      })
                                              .Single()
                                              .Condition,
-                   Is.Null);
+                   Is.Empty);
 
   [Test]
   public void GrantIdentifiersAreUnique()

@@ -45,24 +45,6 @@ public interface ISessionTable : IInitializable
     => this;
 
   /// <summary>
-  ///   Set metadata for a new session
-  /// </summary>
-  /// <param name="partitionIds">List of partitions allowed to be used during the session</param>
-  /// <param name="defaultOptions">Default metadata for the tasks to be created in this session</param>
-  /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
-  /// <returns>
-  ///   Id of the created session
-  /// </returns>
-  Task<string> SetSessionDataAsync(IEnumerable<string> partitionIds,
-                                   TaskOptions         defaultOptions,
-                                   CancellationToken   cancellationToken = default)
-    => SetSessionDataAsync(partitionIds,
-                           defaultOptions,
-                           null,
-                           Array.Empty<string>(),
-                           cancellationToken);
-
-  /// <summary>
   ///   Set metadata for a new session created by a caller
   /// </summary>
   /// <param name="partitionIds">List of partitions allowed to be used during the session</param>

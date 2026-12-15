@@ -19,6 +19,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Reflection;
 
 namespace ArmoniK.Core.Authorization;
 
@@ -172,39 +173,12 @@ public sealed class Permission
   public static Permission PermissionSetManage { get; } = new("permission-set:manage",
                                                               PermissionTarget.Administration);
 
-  /// <summary>The whole catalogue, in the order of the access model</summary>
-  public static IReadOnlyList<Permission> All { get; } = new[]
-                                                         {
-                                                           SessionCreate,
-                                                           SessionRead,
-                                                           SessionPause,
-                                                           SessionResume,
-                                                           SessionStopSubmission,
-                                                           SessionCancel,
-                                                           SessionClose,
-                                                           SessionShare,
-                                                           SessionDelegate,
-                                                           SessionTransfer,
-                                                           SessionPurge,
-                                                           SessionDelete,
-                                                           TaskRead,
-                                                           TaskSubmit,
-                                                           TaskCancel,
-                                                           DataRead,
-                                                           DataDownload,
-                                                           DataDeclare,
-                                                           DataProvide,
-                                                           DataImport,
-                                                           DataDelete,
-                                                           PartitionRead,
-                                                           PartitionCreate,
-                                                           PartitionDelete,
-                                                           PartitionModify,
-                                                           EventWatch,
-                                                           GrantRead,
-                                                           GrantManage,
-                                                           PermissionSetManage,
-                                                         };
+  /// <summary>The whole catalogue: every permission declared above, in their order, which is the one of the access model</summary>
+  /// <remarks>Read from the properties so that it cannot miss one; declared last, so that they are all set</remarks>
+  public static IReadOnlyList<Permission> All { get; } = typeof(Permission).GetProperties(BindingFlags.Public | BindingFlags.Static)
+                                                                           .Where(property => property.PropertyType == typeof(Permission))
+                                                                           .Select(property => (Permission)property.GetValue(null)!)
+                                                                           .ToList();
 
   private static Permission Visible(string name)
     => new(name,

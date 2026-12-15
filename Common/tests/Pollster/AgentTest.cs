@@ -165,6 +165,8 @@ public class AgentTest
                                                    Partition,
                                                  },
                                                  Options.ToTaskOptions(),
+                                                 null,
+                                                 [],
                                                  CancellationToken.None)
                             .Result;
 

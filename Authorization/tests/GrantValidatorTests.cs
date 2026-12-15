@@ -97,7 +97,7 @@ public class GrantValidatorTests
     new("auditor",
         "role:reviewer",
         "compliance-reader",
-        null),
+        ""),
     new("support",
         "role:support",
         "session-supervise",
@@ -105,17 +105,17 @@ public class GrantValidatorTests
     new("platform",
         "role:platform-team",
         "cluster-admin",
-        null),
+        ""),
   };
 
   private static Grant Validate(string  principal,
                                 string  set,
                                 string? condition)
-    => GrantValidator.Validate(new GrantDefinition("g",
-                                                   principal,
-                                                   set,
-                                                   condition),
-                               Sets);
+    => GrantValidator.Parse(new GrantDefinition("g",
+                                                principal,
+                                                set,
+                                                condition ?? ""),
+                            Sets);
 
   private static void AssertRefused(string           principal,
                                     string           set,
@@ -133,8 +133,8 @@ public class GrantValidatorTests
   {
     foreach (var definition in WorkedExample)
     {
-      Assert.That(() => GrantValidator.Validate(definition,
-                                                Sets),
+      Assert.That(() => GrantValidator.Parse(definition,
+                                             Sets),
                   Throws.Nothing,
                   definition.Id);
     }

@@ -61,6 +61,8 @@ public class SessionTableTestBase
                                                                 "part2",
                                                               },
                                                               Options,
+                                                              null,
+                                                              [],
                                                               CancellationToken.None)
                                          .ConfigureAwait(false);
 
@@ -70,6 +72,8 @@ public class SessionTableTestBase
                                               "part2",
                                             },
                                             Options,
+                                            null,
+                                            [],
                                             CancellationToken.None)
                        .ConfigureAwait(false);
 
@@ -79,6 +83,8 @@ public class SessionTableTestBase
                                                                 "part2",
                                                               },
                                                               Options,
+                                                              null,
+                                                              [],
                                                               CancellationToken.None)
                                          .ConfigureAwait(false);
 
@@ -92,6 +98,8 @@ public class SessionTableTestBase
                                               ApplicationName = "ApplicationName2",
                                               ApplicationVersion = "ApplicationVersion2",
                                             },
+                                            null,
+                                            [],
                                             CancellationToken.None)
                        .ConfigureAwait(false);
 
@@ -679,7 +687,9 @@ public class SessionTableTestBase
                                                               {
                                                                 "partition",
                                                               },
-                                                              Options)
+                                                              Options,
+                                                              null,
+                                                              [])
                                          .ConfigureAwait(false);
 
       var session = await SessionTable.PauseSessionAsync(sessionId)
@@ -762,7 +772,9 @@ public class SessionTableTestBase
                                                               {
                                                                 "partition",
                                                               },
-                                                              Options)
+                                                              Options,
+                                                              null,
+                                                              [])
                                          .ConfigureAwait(false);
 
       var session = await SessionTable.GetSessionAsync(sessionId)
@@ -804,7 +816,9 @@ public class SessionTableTestBase
                                                               {
                                                                 "partition",
                                                               },
-                                                              Options)
+                                                              Options,
+                                                              null,
+                                                              [])
                                          .ConfigureAwait(false);
 
       var session = await SessionTable.GetSessionAsync(sessionId)
@@ -866,7 +880,9 @@ public class SessionTableTestBase
                                                               {
                                                                 "partition",
                                                               },
-                                                              Options)
+                                                              Options,
+                                                              null,
+                                                              [])
                                          .ConfigureAwait(false);
 
 
@@ -913,7 +929,9 @@ public class SessionTableTestBase
                                                               {
                                                                 "partition",
                                                               },
-                                                              Options)
+                                                              Options,
+                                                              null,
+                                                              [])
                                          .ConfigureAwait(false);
 
 
@@ -950,7 +968,9 @@ public class SessionTableTestBase
                                                               {
                                                                 "partition",
                                                               },
-                                                              Options)
+                                                              Options,
+                                                              null,
+                                                              [])
                                          .ConfigureAwait(false);
 
       await SessionTable.DeleteSessionAsync(sessionId,
@@ -975,7 +995,9 @@ public class SessionTableTestBase
                                                               {
                                                                 "partition",
                                                               },
-                                                              Options)
+                                                              Options,
+                                                              null,
+                                                              [])
                                          .ConfigureAwait(false);
 
       var before = await SessionTable!.UpdateOneSessionAsync(sessionId,
@@ -1014,7 +1036,9 @@ public class SessionTableTestBase
                                               Options with
                                               {
                                                 ApplicationName = "Filter_test",
-                                              })
+                                              },
+                                              null,
+                                              [])
                          .ConfigureAwait(false);
 
       await SessionTable!.SetSessionDataAsync(new[]
@@ -1024,7 +1048,9 @@ public class SessionTableTestBase
                                               Options with
                                               {
                                                 ApplicationName = "FilterXtest",
-                                              })
+                                              },
+                                              null,
+                                              [])
                          .ConfigureAwait(false);
 
       var (sessions, count) = await SessionTable!.ListSessionsAsync(data => data.Options.ApplicationName.Contains("Filter_"),
@@ -1064,7 +1090,9 @@ public class SessionTableTestBase
                                                               "sortkey", "b"
                                                             },
                                                           },
-                                              })
+                                              },
+                                              null,
+                                              [])
                          .ConfigureAwait(false);
 
       await SessionTable!.SetSessionDataAsync(new[]
@@ -1080,7 +1108,9 @@ public class SessionTableTestBase
                                                               "sortkey", "a"
                                                             },
                                                           },
-                                              })
+                                              },
+                                              null,
+                                              [])
                          .ConfigureAwait(false);
 
       var (sessions, count) = await SessionTable!.ListSessionsAsync(data => data.Options.ApplicationName == "OrderByOption",

@@ -132,7 +132,9 @@ public class ConcurrencyTests
   public async Task ConcurrentSessionPausesShouldHaveASingleWinner()
   {
     var sessionId = await sessionTable_!.SetSessionDataAsync(["Partition"],
-                                                             Options)
+                                                             Options,
+                                                             null,
+                                                             [])
                                         .ConfigureAwait(false);
 
     var results = await RunConcurrently(_ => sessionTable_.UpdateOneSessionAsync(sessionId,

@@ -26,11 +26,11 @@ namespace ArmoniK.Core.Authorization;
 /// <param name="Id">Identifier of the grant</param>
 /// <param name="Principal">Prefixed identifier of the principal, or <c>*</c></param>
 /// <param name="PermissionSet">Name of the permission set</param>
-/// <param name="Condition">Text of the condition, null for a grant without condition</param>
-public sealed record GrantDefinition(string  Id,
-                                     string  Principal,
-                                     string  PermissionSet,
-                                     string? Condition);
+/// <param name="Condition">Text of the condition, empty for a grant without condition</param>
+public sealed record GrantDefinition(string Id,
+                                     string Principal,
+                                     string PermissionSet,
+                                     string Condition);
 
 /// <summary>
 ///   A grant that passed validation
@@ -45,7 +45,18 @@ public sealed record GrantDefinition(string  Id,
 public sealed record Grant(string        Id,
                            Principal     Principal,
                            PermissionSet PermissionSet,
-                           Condition     Condition);
+                           Condition     Condition)
+{
+  /// <summary>
+  ///   Render where the grant applies
+  /// </summary>
+  /// <param name="withLiterals">Whether literals are written, or replaced by <c>"?"</c></param>
+  /// <returns><c>cluster</c> for a grant without condition, its condition otherwise</returns>
+  public string Render(bool withLiterals)
+    => Condition.IsAlways
+         ? "cluster"
+         : Condition.Render(withLiterals);
+}
 
 /// <summary>
 ///   Checks a grant before it is stored or used, so that a grant that can never match anything is refused rather than
@@ -54,14 +65,14 @@ public sealed record Grant(string        Id,
 public static class GrantValidator
 {
   /// <summary>
-  ///   Validate a grant
+  ///   Parse a grant, refusing it when it is invalid
   /// </summary>
   /// <param name="definition">The grant as written</param>
   /// <param name="permissionSets">The permission sets, by name</param>
   /// <returns>The validated grant</returns>
   /// <exception cref="InvalidGrantException">The grant is refused</exception>
-  public static Grant Validate(GrantDefinition                            definition,
-                               IReadOnlyDictionary<string, PermissionSet> permissionSets)
+  public static Grant Parse(GrantDefinition                            definition,
+                            IReadOnlyDictionary<string, PermissionSet> permissionSets)
   {
     var condition = ParseCondition(definition);
 
@@ -114,11 +125,6 @@ public static class GrantValidator
 
   private static Condition ParseCondition(GrantDefinition definition)
   {
-    if (definition.Condition is null)
-    {
-      return Condition.Always;
-    }
-
     try
     {
       return Condition.Parse(definition.Condition);

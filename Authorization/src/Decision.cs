@@ -68,14 +68,22 @@ public sealed record Decision(DecisionOutcome      Outcome,
   public bool IsAllowed
     => Outcome == DecisionOutcome.Allow;
 
-  internal static Decision Allow(IReadOnlyList<Grant> grants)
+  /// <summary>A decision allowing the request</summary>
+  /// <param name="grants">The grants that conferred the required permission</param>
+  /// <returns>The decision</returns>
+  public static Decision Allow(IReadOnlyList<Grant> grants)
     => new(DecisionOutcome.Allow,
            DenialReason.None,
            grants);
 
-  internal static Decision Deny(DecisionOutcome outcome,
-                                DenialReason    reason,
-                                string?         detail = null)
+  /// <summary>A decision refusing the request</summary>
+  /// <param name="outcome">How the refusal is presented</param>
+  /// <param name="reason">Why the request is refused</param>
+  /// <param name="detail">Partition that was not covered, when relevant</param>
+  /// <returns>The decision</returns>
+  public static Decision Deny(DecisionOutcome outcome,
+                              DenialReason    reason,
+                              string?         detail = null)
     => new(outcome,
            reason,
            [],
