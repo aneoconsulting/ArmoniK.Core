@@ -85,11 +85,12 @@ public static class GrantValidator
     }
 
     if (!Principal.TryParse(definition.Principal,
-                            out var principal))
+                            out var principal,
+                            out var error))
     {
       throw Refuse(definition,
                    InvalidGrantKind.MissingPrefix,
-                   Principal.Explain(definition.Principal));
+                   error);
     }
 
     foreach (var literal in condition.Terms.OfType<LiteralInCreatedUnder>())

@@ -106,13 +106,26 @@ public sealed record Principal
   /// <returns>Whether the identifier carries a known prefix followed by a name that reads as it compares</returns>
   public static bool TryParse(string?                            value,
                               [NotNullWhen(true)] out Principal? principal)
+    => TryParse(value,
+                out principal,
+                out _);
+
+  /// <summary>
+  ///   Parse a prefixed identifier, saying why it is not a principal
+  /// </summary>
+  /// <param name="value">The identifier</param>
+  /// <param name="principal">The principal when valid</param>
+  /// <param name="error">
+  ///   Why the identifier is not a principal, naming the offending character when the prefix is known; null when
+  ///   valid
+  /// </param>
+  /// <returns>Whether the identifier carries a known prefix followed by a name that reads as it compares</returns>
+  internal static bool TryParse(string?                             value,
+                                [NotNullWhen(true)] out  Principal? principal,
+                                [NotNullWhen(false)] out string?    error)
   {
     principal = null;
-
-    if (value is null)
-    {
-      return false;
-    }
+    error     = null;
 
     if (value == EveryoneValue)
     {
@@ -120,13 +133,23 @@ public sealed record Principal
       return true;
     }
 
+    if (value is null || !TrySplit(value,
+                                   out var kind,
+                                   out var prefix,
+                                   out var name))
+    {
+      error =
+        $"'{value}' is not a principal: expected '{DirectoryPrefix}', '{CertificatePrefix}' or '{RolePrefix}' followed by a name without surrounding spaces nor invisible characters, or '{EveryoneValue}'";
+      return false;
+    }
+
     // Spaces around the name would never match a credential, and invisible characters would make the grant read
     // otherwise than it applies
-    if (!TrySplit(value,
-                  out var kind,
-                  out _,
-                  out var name) || !VisibleText.IsValid(name))
+    if (VisibleText.FindProblem(name) is
+        {
+        } problem)
     {
+      error = $"'{value}' is not a principal: the name after '{prefix}' {problem}";
       return false;
     }
 
@@ -152,24 +175,10 @@ public sealed record Principal
   /// <exception cref="FormatException">The identifier is not a valid principal</exception>
   public static Principal Parse(string value)
     => TryParse(value,
-                out var principal)
+                out var principal,
+                out var error)
          ? principal
-         : throw new FormatException(Explain(value));
-
-  /// <summary>
-  ///   Why an identifier is not a principal
-  /// </summary>
-  /// <param name="value">The identifier, refused by <see cref="TryParse" /></param>
-  /// <returns>A sentence naming the offending character when the prefix is known</returns>
-  internal static string Explain(string? value)
-    => value is not null && TrySplit(value,
-                                     out _,
-                                     out var prefix,
-                                     out var name) && VisibleText.FindProblem(name) is
-       {
-       } problem
-         ? $"'{value}' is not a principal: the name after '{prefix}' {problem}"
-         : $"'{value}' is not a principal: expected '{DirectoryPrefix}', '{CertificatePrefix}' or '{RolePrefix}' followed by a name without surrounding spaces nor invisible characters, or '{EveryoneValue}'";
+         : throw new FormatException(error);
 
   private static bool TrySplit(string                                value,
                                out                     PrincipalKind kind,
