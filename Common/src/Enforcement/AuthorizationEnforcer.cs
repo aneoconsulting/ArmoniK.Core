@@ -188,6 +188,8 @@ public class AuthorizationEnforcer
 
       switch (rule.Kind)
       {
+        // NoAuthorization is served before the enforcer; were it to reach it, the method still needs no permission
+        case RuleKind.NoAuthorization:
         case RuleKind.Credential:
           Allow(service,
                 method,
@@ -249,9 +251,7 @@ public class AuthorizationEnforcer
                                       context)
             .ConfigureAwait(false);
           return;
-        // NoAuthorization never reaches the enforcer, which then refuses it like a method missing from the table
         case RuleKind.Unsupported:
-        case RuleKind.NoAuthorization:
         default:
           audit_.Record(service,
                         method,
@@ -547,8 +547,7 @@ public class AuthorizationEnforcer
 
       if (targets.TaskIds.Count != 0)
       {
-        var ids = targets.TaskIds.Distinct()
-                         .ToList();
+        var ids = targets.TaskIds.ToHashSet(StringComparer.Ordinal);
         var found = await taskTable_.FindTasksAsync(task => ids.Contains(task.TaskId),
                                                     task => task.SessionId,
                                                     cancellationToken)
@@ -570,8 +569,7 @@ public class AuthorizationEnforcer
 
       var resultIds = targets.ResultIds.Concat(targets.ReferencedResultIds)
                              .Where(id => !string.IsNullOrEmpty(id))
-                             .Distinct()
-                             .ToList();
+                             .ToHashSet(StringComparer.Ordinal);
       if (resultIds.Count != 0)
       {
         Expression<Func<Result, bool>> namedResults = result => resultIds.Contains(result.ResultId);

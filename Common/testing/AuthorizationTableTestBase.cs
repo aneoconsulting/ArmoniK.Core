@@ -133,9 +133,8 @@ public class AuthorizationTableTestBase
       await AuthorizationTable!.WriteAsync([own, admin])
                                .ConfigureAwait(false);
 
-      var grants = await AuthorizationTable.ListGrantsAsync()
-                                           .ToListAsync()
-                                           .ConfigureAwait(false);
+      var grants = (await AuthorizationTable.ReadAsync()
+                                            .ConfigureAwait(false)).Grants;
 
       Assert.That(grants,
                   Is.EquivalentTo(new[]
@@ -162,9 +161,8 @@ public class AuthorizationTableTestBase
                                ])
                                .ConfigureAwait(false);
 
-      Assert.That((await AuthorizationTable.ListGrantsAsync()
-                                           .ToListAsync()
-                                           .ConfigureAwait(false)).Select(stored => stored.Principal),
+      Assert.That((await AuthorizationTable.ReadAsync()
+                                           .ConfigureAwait(false)).Grants.Select(stored => stored.Principal),
                   Is.EqualTo(new[]
                              {
                                "role:other",
@@ -185,9 +183,8 @@ public class AuthorizationTableTestBase
       await AuthorizationTable!.WriteAsync(deletedGrants: ["g"])
                                .ConfigureAwait(false);
 
-      Assert.That(await AuthorizationTable.ListGrantsAsync()
-                                          .ToListAsync()
-                                          .ConfigureAwait(false),
+      Assert.That((await AuthorizationTable.ReadAsync()
+                                           .ConfigureAwait(false)).Grants,
                   Is.Empty);
     }
   }
@@ -208,9 +205,8 @@ public class AuthorizationTableTestBase
                                            deletedGrants: ["g"])
                                .ConfigureAwait(false);
 
-      Assert.That(await AuthorizationTable.ListGrantsAsync()
-                                          .ToListAsync()
-                                          .ConfigureAwait(false),
+      Assert.That((await AuthorizationTable.ReadAsync()
+                                           .ConfigureAwait(false)).Grants,
                   Is.EqualTo(new[]
                              {
                                changed,
@@ -238,9 +234,8 @@ public class AuthorizationTableTestBase
                                ])
                                .ConfigureAwait(false);
 
-      var current = await AuthorizationTable.ListPermissionSetsAsync()
-                                            .ToListAsync()
-                                            .ConfigureAwait(false);
+      var current = (await AuthorizationTable.ReadAsync()
+                                             .ConfigureAwait(false)).PermissionSets;
 
       Assert.That(current.Select(set => set.Name),
                   Is.EqualTo(new[]
@@ -276,9 +271,8 @@ public class AuthorizationTableTestBase
       await AuthorizationTable!.WriteAsync(deletedSets: ["reader"])
                                .ConfigureAwait(false);
 
-      Assert.That(await AuthorizationTable.ListPermissionSetsAsync()
-                                          .ToListAsync()
-                                          .ConfigureAwait(false),
+      Assert.That((await AuthorizationTable.ReadAsync()
+                                           .ConfigureAwait(false)).PermissionSets,
                   Is.Empty);
     }
   }
@@ -321,9 +315,8 @@ public class AuthorizationTableTestBase
       Assert.That(await AuthorizationTable.GetGenerationAsync()
                                           .ConfigureAwait(false),
                   Is.EqualTo(generation));
-      Assert.That(await AuthorizationTable.ListGrantsAsync()
-                                          .ToListAsync()
-                                          .ConfigureAwait(false),
+      Assert.That((await AuthorizationTable.ReadAsync()
+                                           .ConfigureAwait(false)).Grants,
                   Is.Empty);
     }
   }

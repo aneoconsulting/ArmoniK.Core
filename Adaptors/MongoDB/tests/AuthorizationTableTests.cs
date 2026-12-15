@@ -112,9 +112,8 @@ public class AuthorizationTableTests : AuthorizationTableTestBase
                               })
               .ConfigureAwait(false);
 
-    var listed = await AuthorizationTable!.ListGrantsAsync()
-                                          .ToDictionaryAsync(grant => grant.GrantId)
-                                          .ConfigureAwait(false);
+    var listed = (await AuthorizationTable!.ReadAsync()
+                                           .ConfigureAwait(false)).Grants.ToDictionary(grant => grant.GrantId);
     Assert.That(listed.Keys,
                 Is.EquivalentTo(new[]
                                 {
@@ -124,9 +123,9 @@ public class AuthorizationTableTests : AuthorizationTableTestBase
     // Never deleted nor rewritten by the reconciliation
     Assert.That(listed["unowned"].Origin,
                 Is.EqualTo(AuthorizationOrigin.Api));
-    Assert.That((await AuthorizationTable.ListPermissionSetsAsync()
-                                         .SingleAsync()
-                                         .ConfigureAwait(false)).Permissions,
+    Assert.That((await AuthorizationTable.ReadAsync()
+                                         .ConfigureAwait(false)).PermissionSets.Single()
+                                                                .Permissions,
                 Is.Null);
 
     // The grant naming the incomplete set is refused alone: the configuration is applied
@@ -158,10 +157,9 @@ public class AuthorizationTableTests : AuthorizationTableTestBase
                                                   NullLogger<AuthorizationReconciler>.Instance).ReconcileAsync()
                                                                                                .ConfigureAwait(false),
                 Is.True);
-    Assert.That(await AuthorizationTable.ListGrantsAsync()
-                                        .Select(grant => grant.GrantId)
-                                        .ToListAsync()
-                                        .ConfigureAwait(false),
+    Assert.That((await AuthorizationTable.ReadAsync()
+                                         .ConfigureAwait(false)).Grants.Select(grant => grant.GrantId)
+                                                                .ToList(),
                 Is.EquivalentTo(new[]
                                 {
                                   "undated",

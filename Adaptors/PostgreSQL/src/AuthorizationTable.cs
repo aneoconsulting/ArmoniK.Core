@@ -77,36 +77,6 @@ public class AuthorizationTable : IAuthorizationTable
   }
 
   /// <inheritdoc />
-  public async IAsyncEnumerable<GrantData> ListGrantsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
-  {
-    using var activity = activitySource_.StartActivity();
-    await using var connection = await connectionProvider_.GetConnectionAsync(cancellationToken)
-                                                          .ConfigureAwait(false);
-    await foreach (var grant in ReadGrantsAsync(connection,
-                                                cancellationToken)
-                     .ConfigureAwait(false))
-    {
-      yield return grant;
-    }
-  }
-
-  /// <inheritdoc />
-  public async IAsyncEnumerable<PermissionSetData> ListPermissionSetsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
-  {
-    using var activity = activitySource_.StartActivity();
-    await using var connection = await connectionProvider_.GetConnectionAsync(cancellationToken)
-                                                          .ConfigureAwait(false);
-    await foreach (var set in ReadPermissionSetsAsync(connection,
-                                                      "SELECT * FROM permission_sets",
-                                                      null,
-                                                      cancellationToken)
-                     .ConfigureAwait(false))
-    {
-      yield return set;
-    }
-  }
-
-  /// <inheritdoc />
   public async Task<int> GetConfigRevisionAsync(CancellationToken cancellationToken = default)
   {
     using var activity = activitySource_.StartActivity();

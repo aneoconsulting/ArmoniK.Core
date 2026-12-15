@@ -106,14 +106,12 @@ public class AuthorizationReconcilerTestBase
                                    NullLogger<AuthorizationReconciler>.Instance).ReconcileAsync();
 
   private async Task<Dictionary<string, GrantData>> GrantsAsync()
-    => await AuthorizationTable!.ListGrantsAsync()
-                                .ToDictionaryAsync(grant => grant.GrantId)
-                                .ConfigureAwait(false);
+    => (await AuthorizationTable!.ReadAsync()
+                                 .ConfigureAwait(false)).Grants.ToDictionary(grant => grant.GrantId);
 
   private async Task<Dictionary<string, PermissionSetData>> SetsAsync()
-    => await AuthorizationTable!.ListPermissionSetsAsync()
-                                .ToDictionaryAsync(set => set.Name)
-                                .ConfigureAwait(false);
+    => (await AuthorizationTable!.ReadAsync()
+                                 .ConfigureAwait(false)).PermissionSets.ToDictionary(set => set.Name);
 
   private Task<bool> ReconcileAsync(IAuthorizationTable  table,
                                     AuthorizationOptions options,
@@ -419,11 +417,6 @@ public class AuthorizationReconcilerTestBase
     public Task Init(CancellationToken cancellationToken)
       => inner.Init(cancellationToken);
 
-    public IAsyncEnumerable<GrantData> ListGrantsAsync(CancellationToken cancellationToken = default)
-      => inner.ListGrantsAsync(cancellationToken);
-
-    public IAsyncEnumerable<PermissionSetData> ListPermissionSetsAsync(CancellationToken cancellationToken = default)
-      => inner.ListPermissionSetsAsync(cancellationToken);
 
     public Task<int> GetConfigRevisionAsync(CancellationToken cancellationToken = default)
       => inner.GetConfigRevisionAsync(cancellationToken);

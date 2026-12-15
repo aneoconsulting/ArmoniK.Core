@@ -52,26 +52,6 @@ public class AuthorizationTable : IAuthorizationTable
   }
 
   /// <inheritdoc />
-  public IAsyncEnumerable<GrantData> ListGrantsAsync(CancellationToken cancellationToken = default)
-  {
-    lock (lock_)
-    {
-      return grants_.Values.ToList()
-                    .ToAsyncEnumerable();
-    }
-  }
-
-  /// <inheritdoc />
-  public IAsyncEnumerable<PermissionSetData> ListPermissionSetsAsync(CancellationToken cancellationToken = default)
-  {
-    lock (lock_)
-    {
-      return sets_.Values.ToList()
-                  .ToAsyncEnumerable();
-    }
-  }
-
-  /// <inheritdoc />
   public Task<int> GetConfigRevisionAsync(CancellationToken cancellationToken = default)
   {
     lock (lock_)

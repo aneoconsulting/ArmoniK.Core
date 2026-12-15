@@ -15,10 +15,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -103,36 +101,6 @@ public class AuthorizationTable : IAuthorizationTable
   }
 
   /// <inheritdoc />
-  public async IAsyncEnumerable<GrantData> ListGrantsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
-  {
-    // Iterated, so that the activity spans the reading of the documents rather than ending before it
-    using var activity = activitySource_.StartActivity();
-    await foreach (var item in grants_.Get()
-                                      .FindAsync(FilterDefinition<GrantData>.Empty,
-                                                 cancellationToken: cancellationToken)
-                                      .ToAsyncEnumerable(cancellationToken)
-                                      .ConfigureAwait(false))
-    {
-      yield return item;
-    }
-  }
-
-  /// <inheritdoc />
-  public async IAsyncEnumerable<PermissionSetData> ListPermissionSetsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
-  {
-    // Iterated, so that the activity spans the reading of the documents rather than ending before it
-    using var activity = activitySource_.StartActivity();
-    await foreach (var item in sets_.Get()
-                                    .FindAsync(FilterDefinition<PermissionSetData>.Empty,
-                                               cancellationToken: cancellationToken)
-                                    .ToAsyncEnumerable(cancellationToken)
-                                    .ConfigureAwait(false))
-    {
-      yield return item;
-    }
-  }
-
-  /// <inheritdoc />
   public async Task<int> GetConfigRevisionAsync(CancellationToken cancellationToken = default)
   {
     using var activity = activitySource_.StartActivity();
@@ -157,15 +125,18 @@ public class AuthorizationTable : IAuthorizationTable
   /// <inheritdoc />
   public async Task<AuthorizationSnapshot> ReadAsync(CancellationToken cancellationToken = default)
   {
+    using var activity = activitySource_.StartActivity();
     // Read first: a change written while the grants are read moves it once written, so that they are read again
     var generation = await GetGenerationAsync(cancellationToken)
                        .ConfigureAwait(false);
-    var sets = await ListPermissionSetsAsync(cancellationToken)
-                     .ToListAsync(cancellationToken)
-                     .ConfigureAwait(false);
-    var grants = await ListGrantsAsync(cancellationToken)
-                       .ToListAsync(cancellationToken)
-                       .ConfigureAwait(false);
+    var sets = await sets_.Get()
+                          .Find(FilterDefinition<PermissionSetData>.Empty)
+                          .ToListAsync(cancellationToken)
+                          .ConfigureAwait(false);
+    var grants = await grants_.Get()
+                              .Find(FilterDefinition<GrantData>.Empty)
+                              .ToListAsync(cancellationToken)
+                              .ConfigureAwait(false);
     return new AuthorizationSnapshot(generation,
                                      sets,
                                      grants);

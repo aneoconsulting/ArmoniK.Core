@@ -117,20 +117,6 @@ public record AuthorizationSnapshot(long                             Generation,
 public interface IAuthorizationTable : IInitializable
 {
   /// <summary>
-  ///   Every stored grant
-  /// </summary>
-  /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
-  /// <returns>The grants</returns>
-  IAsyncEnumerable<GrantData> ListGrantsAsync(CancellationToken cancellationToken = default);
-
-  /// <summary>
-  ///   Every stored permission set
-  /// </summary>
-  /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
-  /// <returns>The permission sets</returns>
-  IAsyncEnumerable<PermissionSetData> ListPermissionSetsAsync(CancellationToken cancellationToken = default);
-
-  /// <summary>
   ///   Revision of the configuration the stored grants come from, 0 when none was stored
   /// </summary>
   /// <param name="cancellationToken">Token used to cancel the execution of the method</param>

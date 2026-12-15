@@ -110,17 +110,16 @@ public class AuthorizationTableTests : AuthorizationTableTestBase
                                                                             ])),
                 Throws.Exception);
 
-    Assert.That(await AuthorizationTable.ListGrantsAsync()
-                                        .Select(grant => grant.GrantId)
-                                        .ToListAsync()
-                                        .ConfigureAwait(false),
+    Assert.That((await AuthorizationTable.ReadAsync()
+                                         .ConfigureAwait(false)).Grants.Select(grant => grant.GrantId)
+                                                                .ToList(),
                 Is.EqualTo(new[]
                            {
                              "kept",
                            }));
-    Assert.That((await AuthorizationTable.ListPermissionSetsAsync()
-                                         .SingleAsync()
-                                         .ConfigureAwait(false)).Permissions,
+    Assert.That((await AuthorizationTable.ReadAsync()
+                                         .ConfigureAwait(false)).PermissionSets.Single()
+                                                                .Permissions,
                 Is.EqualTo(new[]
                            {
                              "data:read",
@@ -167,9 +166,8 @@ public class AuthorizationTableTests : AuthorizationTableTestBase
     Assert.That(await change.WaitAsync(TimeSpan.FromSeconds(10))
                             .ConfigureAwait(false),
                 Is.Null);
-    Assert.That(await AuthorizationTable.ListGrantsAsync()
-                                        .ToListAsync()
-                                        .ConfigureAwait(false),
+    Assert.That((await AuthorizationTable.ReadAsync()
+                                         .ConfigureAwait(false)).Grants,
                 Is.Empty);
   }
 }
