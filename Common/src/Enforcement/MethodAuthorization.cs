@@ -95,13 +95,11 @@ public enum ListingTarget
 /// </summary>
 /// <param name="SessionId">Session named by the request, null when none</param>
 /// <param name="TaskIds">Tasks the request acts on</param>
-/// <param name="ResultIds">Results the request acts on</param>
-/// <param name="ReferencedResultIds">Results the request uses, which must belong to <paramref name="SessionId" /></param>
+/// <param name="ResultIds">Results the request names, which must belong to <paramref name="SessionId" /> when it is set</param>
 /// <param name="Partition">Partition the request acts on</param>
 public sealed record RequestTargets(string?                     SessionId,
                                     IReadOnlyCollection<string> TaskIds,
                                     IReadOnlyCollection<string> ResultIds,
-                                    IReadOnlyCollection<string> ReferencedResultIds,
                                     string?                     Partition = null)
 {
   /// <summary>
@@ -113,14 +111,12 @@ public sealed record RequestTargets(string?                     SessionId,
   public static RequestTargets OfSession(string sessionId)
     => new(sessionId,
            [],
-           [],
            []);
 
   /// <summary>A request naming tasks</summary>
   public static RequestTargets OfTasks(IEnumerable<string> taskIds)
     => new(null,
            taskIds.ToList(),
-           [],
            []);
 
   /// <summary>A request naming results, possibly within a declared session</summary>
@@ -130,8 +126,7 @@ public sealed record RequestTargets(string?                     SessionId,
              ? null
              : sessionId,
            [],
-           resultIds.ToList(),
-           []);
+           resultIds.ToList());
 
   /// <summary>A listing naming sessions, tasks and results, which its filter confines it to</summary>
   public static RequestTargets OfListing(IEnumerable<string> sessionIds,
@@ -139,8 +134,7 @@ public sealed record RequestTargets(string?                     SessionId,
                                          IEnumerable<string> resultIds)
     => new(null,
            taskIds.ToList(),
-           resultIds.ToList(),
-           [])
+           resultIds.ToList())
        {
          ListedSessionIds = sessionIds.ToList(),
        };
@@ -271,7 +265,6 @@ public static class MethodAuthorization
                                                                                                     [(nameof(GrpcTasksService), nameof(GrpcTasksService.SubmitTasks))] =
                                                                                                       OnRequest<SubmitTasksRequest>(r => new RequestTargets(r.SessionId,
                                                                                                                                                             [],
-                                                                                                                                                            [],
                                                                                                                                                             r.TaskCreations
                                                                                                                                                              .SelectMany(creation
                                                                                                                                                                            => creation
@@ -363,7 +356,6 @@ public static class MethodAuthorization
                                                                                                                      request => new RequestTargets(null,
                                                                                                                                                    [],
                                                                                                                                                    [],
-                                                                                                                                                   [],
                                                                                                                                                    ((GetPartitionRequest)
                                                                                                                                                      request).Id)),
                                                                                                     [(nameof(GrpcPartitionsService),
@@ -399,7 +391,6 @@ public static class MethodAuthorization
                                                                                                       nameof(GrpcSubmitterService.CreateSmallTasks))] =
                                                                                                       OnRequest<CreateSmallTaskRequest>(r => new
                                                                                                                                           RequestTargets(r.SessionId,
-                                                                                                                                                         [],
                                                                                                                                                          [],
                                                                                                                                                          r.TaskRequests
                                                                                                                                                           .SelectMany(task
@@ -457,7 +448,6 @@ public static class MethodAuthorization
                                                                                                                                                       ? null
                                                                                                                                                       : r.Session,
                                                                                                                                                     [r.TaskId],
-                                                                                                                                                    [],
                                                                                                                                                     []),
                                                                                                                                    Permission.TaskRead),
                                                                                                     [(nameof(GrpcSubmitterService),

@@ -138,7 +138,7 @@ public class ProxyIdentityTests
                          "modelling-team,research-users");
 
     Assert.That(caller.CredentialKind,
-                Is.EqualTo(CredentialKind.Proxy));
+                Is.EqualTo(CredentialKind.Headers));
     Assert.That(caller.Caller.Expansion,
                 Is.EqualTo(new[]
                            {

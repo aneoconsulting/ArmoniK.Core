@@ -49,7 +49,7 @@ public class CallerAuthenticationMiddlewareTest
 {
   [SetUp]
   public Task SetUp()
-    => Start(CallerAuthentication.Xfcc);
+    => Start(CallerAuthentication.Cert);
 
   [TearDown]
   public async Task TearDown()
@@ -307,7 +307,7 @@ public class CallerAuthenticationMiddlewareTest
   {
     await app_!.DisposeAsync()
                .ConfigureAwait(false);
-    await Start(CallerAuthentication.Proxy)
+    await Start(CallerAuthentication.Headers)
       .ConfigureAwait(false);
 
     await Client(true)

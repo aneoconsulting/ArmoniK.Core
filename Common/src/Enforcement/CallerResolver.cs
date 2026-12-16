@@ -69,10 +69,10 @@ public class CallerResolver : IHealthCheckProvider
     => authentication_.HasFlag(CallerAuthentication.Token);
 
   private bool AcceptsCertificates
-    => authentication_.HasFlag(CallerAuthentication.Xfcc);
+    => authentication_.HasFlag(CallerAuthentication.Cert);
 
-  private bool AcceptsProxy
-    => authentication_.HasFlag(CallerAuthentication.Proxy);
+  private bool AcceptsHeaders
+    => authentication_.HasFlag(CallerAuthentication.Headers);
 
   /// <summary>
   ///   What a request without credential is answered, naming the selected methods only
@@ -92,7 +92,7 @@ public class CallerResolver : IHealthCheckProvider
         credentials.Add("client certificate");
       }
 
-      if (AcceptsProxy)
+      if (AcceptsHeaders)
       {
         credentials.Add("user authenticated by the proxy");
       }
@@ -156,10 +156,10 @@ public class CallerResolver : IHealthCheckProvider
                                  .ToString()
                         : "";
     var hasCertificate = !string.IsNullOrEmpty(certificate);
-    var user = AcceptsProxy
+    var user = AcceptsHeaders
                  ? context.Request.Headers[options_.UserHeader]
                  : StringValues.Empty;
-    var roles = AcceptsProxy
+    var roles = AcceptsHeaders
                   ? context.Request.Headers[options_.RolesHeader]
                   : StringValues.Empty;
     // Roles without a user are a proxy that lost the user: refused rather than taken as no credential

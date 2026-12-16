@@ -46,7 +46,7 @@ public static class ServiceCollectionExt
   /// <summary>
   ///   Every method a caller can authenticate with
   /// </summary>
-  private const CallerAuthentication AllMethods = CallerAuthentication.Xfcc | CallerAuthentication.Token | CallerAuthentication.Proxy;
+  private const CallerAuthentication AllMethods = CallerAuthentication.Cert | CallerAuthentication.Token | CallerAuthentication.Headers;
 
   private static readonly string AuthenticationKey = $"{AuthorizationOptions.SettingSection}:{nameof(AuthorizationOptions.Authentication)}";
 
@@ -61,14 +61,14 @@ public static class ServiceCollectionExt
   ];
 
   /// <summary>
-  ///   Settings of <see cref="IdentityOptions" /> read only with <see cref="CallerAuthentication.Xfcc" />
+  ///   Settings of <see cref="IdentityOptions" /> read only with <see cref="CallerAuthentication.Cert" />
   /// </summary>
   private static readonly string[] CertificateSettings = [nameof(IdentityOptions.CertificateHeader)];
 
   /// <summary>
-  ///   Settings of <see cref="IdentityOptions" /> read only with <see cref="CallerAuthentication.Proxy" />
+  ///   Settings of <see cref="IdentityOptions" /> read only with <see cref="CallerAuthentication.Headers" />
   /// </summary>
-  private static readonly string[] ProxySettings = [nameof(IdentityOptions.UserHeader), nameof(IdentityOptions.RolesHeader)];
+  private static readonly string[] HeaderSettings = [nameof(IdentityOptions.UserHeader), nameof(IdentityOptions.RolesHeader)];
 
   /// <summary>
   ///   Flags of the removed authentication which, when true, made it check callers
@@ -105,9 +105,9 @@ public static class ServiceCollectionExt
     if ((options.Authentication & ~AllMethods) != 0)
     {
       throw new InvalidOperationException($"{AuthenticationKey} '{configuration[AuthenticationKey]}' holds an unknown method: "          +
-                                          $"use {CallerAuthentication.None}, or one or more of {CallerAuthentication.Xfcc}, "            +
-                                          $"{CallerAuthentication.Token} and {CallerAuthentication.Proxy} separated by commas, such as " +
-                                          $"{CallerAuthentication.Xfcc},{CallerAuthentication.Token}");
+                                          $"use {CallerAuthentication.None}, or one or more of {CallerAuthentication.Cert}, "            +
+                                          $"{CallerAuthentication.Token} and {CallerAuthentication.Headers} separated by commas, such as " +
+                                          $"{CallerAuthentication.Cert},{CallerAuthentication.Token}");
     }
 
     // Only warned about, so that authorization can be disabled without removing the settings of the methods
@@ -135,10 +135,10 @@ public static class ServiceCollectionExt
 
     var identity = configuration.GetInitializedValue<IdentityOptions>(IdentityOptions.SettingSection);
 
-    if (options.Authentication.HasFlag(CallerAuthentication.Xfcc) && string.IsNullOrWhiteSpace(identity.CertificateHeader))
+    if (options.Authentication.HasFlag(CallerAuthentication.Cert) && string.IsNullOrWhiteSpace(identity.CertificateHeader))
     {
       throw new InvalidOperationException($"{IdentityOptions.SettingSection}:{nameof(IdentityOptions.CertificateHeader)} cannot be empty " +
-                                          $"when {AuthenticationKey} holds {CallerAuthentication.Xfcc}");
+                                          $"when {AuthenticationKey} holds {CallerAuthentication.Cert}");
     }
 
     if (options.Authentication.HasFlag(CallerAuthentication.Token) && identity.ValidateTokens && string.IsNullOrWhiteSpace(identity.Authority))
@@ -148,12 +148,12 @@ public static class ServiceCollectionExt
                                           "is false and the tokens are written by a trusted proxy");
     }
 
-    if (options.Authentication.HasFlag(CallerAuthentication.Proxy) &&
+    if (options.Authentication.HasFlag(CallerAuthentication.Headers) &&
         (string.IsNullOrWhiteSpace(identity.UserHeader) || string.IsNullOrWhiteSpace(identity.RolesHeader)))
     {
       throw new InvalidOperationException($"{IdentityOptions.SettingSection}:{nameof(IdentityOptions.UserHeader)} and "                   +
                                           $"{IdentityOptions.SettingSection}:{nameof(IdentityOptions.RolesHeader)} cannot be empty when " +
-                                          $"{AuthenticationKey} holds {CallerAuthentication.Proxy}");
+                                          $"{AuthenticationKey} holds {CallerAuthentication.Headers}");
     }
 
     ThrowIfHeadersOverlap(options.Authentication,
@@ -232,7 +232,7 @@ public static class ServiceCollectionExt
                                             IdentityOptions      identity)
   {
     var headers = new List<(string Setting, string Header)>();
-    if (authentication.HasFlag(CallerAuthentication.Xfcc))
+    if (authentication.HasFlag(CallerAuthentication.Cert))
     {
       headers.Add(($"{IdentityOptions.SettingSection}:{nameof(IdentityOptions.CertificateHeader)}", identity.CertificateHeader));
     }
@@ -242,7 +242,7 @@ public static class ServiceCollectionExt
       headers.Add((CallerAuthentication.Token.ToString(), "Authorization"));
     }
 
-    if (authentication.HasFlag(CallerAuthentication.Proxy))
+    if (authentication.HasFlag(CallerAuthentication.Headers))
     {
       headers.Add(($"{IdentityOptions.SettingSection}:{nameof(IdentityOptions.UserHeader)}", identity.UserHeader));
       headers.Add(($"{IdentityOptions.SettingSection}:{nameof(IdentityOptions.RolesHeader)}", identity.RolesHeader));
@@ -267,8 +267,8 @@ public static class ServiceCollectionExt
     foreach (var (method, settings) in new[]
                                        {
                                          (CallerAuthentication.Token, TokenSettings),
-                                         (CallerAuthentication.Xfcc, CertificateSettings),
-                                         (CallerAuthentication.Proxy, ProxySettings),
+                                         (CallerAuthentication.Cert, CertificateSettings),
+                                         (CallerAuthentication.Headers, HeaderSettings),
                                        })
     {
       if (authentication.HasFlag(method))
@@ -304,8 +304,8 @@ public static class ServiceCollectionExt
     if (configuration[$"{AuthorizationOptions.SettingSection}:Enabled"] is not null)
     {
       throw new InvalidOperationException($"{AuthorizationOptions.SettingSection}:Enabled is replaced by {AuthenticationKey}, the methods callers " +
-                                          $"authenticate with: {CallerAuthentication.Xfcc} for client certificates forwarded by the ingress, "      +
-                                          $"{CallerAuthentication.Token} for tokens, {CallerAuthentication.Xfcc},{CallerAuthentication.Token} for " +
+                                          $"authenticate with: {CallerAuthentication.Cert} for client certificates forwarded by the ingress, "      +
+                                          $"{CallerAuthentication.Token} for tokens, {CallerAuthentication.Cert},{CallerAuthentication.Token} for " +
                                           $"both, or {CallerAuthentication.None} to allow every request. Remove {AuthorizationOptions.SettingSection}:Enabled");
     }
 
@@ -329,8 +329,8 @@ public static class ServiceCollectionExt
     if (required.Count != 0)
     {
       throw new InvalidOperationException($"The configuration requires the removed authentication ({string.Join(", ", required)}). Set "        +
-                                          $"{AuthenticationKey} explicitly, to {CallerAuthentication.Xfcc}, {CallerAuthentication.Token} or "   +
-                                          $"{CallerAuthentication.Xfcc},{CallerAuthentication.Token} to authorize requests with grants, or to " +
+                                          $"{AuthenticationKey} explicitly, to {CallerAuthentication.Cert}, {CallerAuthentication.Token} or "   +
+                                          $"{CallerAuthentication.Cert},{CallerAuthentication.Token} to authorize requests with grants, or to " +
                                           $"{CallerAuthentication.None} to allow every request, and remove these settings");
     }
 

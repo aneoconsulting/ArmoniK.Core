@@ -7,7 +7,7 @@ resource "docker_image" "oauth2_proxy" {
   keep_locally = true
 }
 
-# Authentication service of the ingress running the Proxy method, consulted through nginx auth_request: it validates
+# Authentication service of the ingress running the Headers method, consulted through nginx auth_request: it validates
 # the bearer token of the caller against the issuer and answers its user (sub) and groups in X-Auth-Request-*. Test
 # deployment: callers present tokens, no browser session is used, hence the fixed cookie secret
 resource "docker_container" "oauth2_proxy" {

@@ -193,7 +193,7 @@ public class AuthorizationEnforcerTestBase
   /// <summary>Callers authenticate with the client certificates forwarded by the ingress</summary>
   private static readonly AuthorizationOptions XfccOnly = new()
                                                           {
-                                                            Authentication = CallerAuthentication.Xfcc,
+                                                            Authentication = CallerAuthentication.Cert,
                                                           };
 
   private AuthorizationEnforcer Enforcer(ISessionTable sessionTable)

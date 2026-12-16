@@ -91,7 +91,7 @@ public class ArmoniKPlanesExtTests
   }
 
   [TestCase("None")]
-  [TestCase("Xfcc")]
+  [TestCase("Cert")]
   public async Task ControlPlaneShouldResolveItsServices(string authentication)
   {
     var builder = CreateBuilder();

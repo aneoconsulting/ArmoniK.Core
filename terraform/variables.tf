@@ -185,7 +185,7 @@ variable "oauth2_proxy_image" {
 }
 
 variable "enable_proxy" {
-  description = "Deploy oauth2-proxy validating Keycloak tokens behind the ingress_proxy ingress, which writes the user and groups of the caller for the Proxy method; requires enable_keycloak"
+  description = "Deploy oauth2-proxy validating Keycloak tokens behind the ingress_proxy ingress, which writes the user and groups of the caller for the Headers method; requires enable_keycloak"
   type        = bool
   default     = false
   validation {
@@ -335,7 +335,7 @@ variable "windows" {
 }
 
 variable "authorization" {
-  description = "Authorization of requests: methods callers authenticate with (None, Xfcc, Token or Xfcc,Token; None allows every request), grants and permission sets of the access model"
+  description = "Authorization of requests: methods callers authenticate with (None, Cert, Token or Cert,Token; None allows every request), grants and permission sets of the access model"
   type = object({
     authentication  = optional(string, "None")
     config_revision = optional(number, 0)
@@ -351,8 +351,8 @@ variable "authorization" {
     })), [])
   })
   validation {
-    condition     = contains(["None", "Xfcc", "Token", "Xfcc,Token", "Token,Xfcc"], replace(var.authorization.authentication, " ", ""))
-    error_message = "authorization.authentication must be None, Xfcc, Token or Xfcc,Token, not '${var.authorization.authentication}'"
+    condition     = contains(["None", "Cert", "Token", "Cert,Token", "Token,Cert"], replace(var.authorization.authentication, " ", ""))
+    error_message = "authorization.authentication must be None, Cert, Token or Cert,Token, not '${var.authorization.authentication}'"
   }
   default = {}
 }

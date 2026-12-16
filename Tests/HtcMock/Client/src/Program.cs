@@ -82,7 +82,7 @@ internal class Program
     }
 
     // Used by negative tests: a user and groups sent as headers must be replaced or dropped by the ingress, which
-    // alone writes the identity of the Proxy method
+    // alone writes the identity of the Headers method
     foreach (var (setting, header) in new[]
                                       {
                                         ("GrpcClient:ForgedUser", "X-Forwarded-User"),

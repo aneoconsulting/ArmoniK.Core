@@ -84,7 +84,7 @@ server {
         auth_request /oauth2/auth;
         error_page 401 = @grpc_unauthenticated;
         error_page 403 = @grpc_permission_denied;
-        # One line, the groups joined by commas, as the Proxy method reads it
+        # One line, the groups joined by commas, as the Headers method reads it
         auth_request_set $proxy_user $upstream_http_x_auth_request_user;
         auth_request_set $proxy_groups $upstream_http_x_auth_request_groups;
         # The identity of the authentication service only, never one sent by the client. The credential it

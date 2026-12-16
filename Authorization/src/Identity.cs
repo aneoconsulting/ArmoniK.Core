@@ -37,7 +37,7 @@ public enum CredentialKind
   Certificate,
 
   /// <summary>The user and roles written in headers by a trusted proxy</summary>
-  Proxy,
+  Headers,
 }
 
 /// <summary>
@@ -133,7 +133,7 @@ public static class ProxyIdentity
                                                                              '\t'))
                                                    .Where(role => role.Length != 0)
                                                    .Select(Principal.FromRole)),
-                                   CredentialKind.Proxy);
+                                   CredentialKind.Headers);
   }
 }
 

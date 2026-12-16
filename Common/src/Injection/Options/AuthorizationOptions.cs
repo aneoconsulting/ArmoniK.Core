@@ -39,7 +39,7 @@ public class AuthorizationOptions
   public static readonly TimeSpan MaxGrantCacheTtl = TimeSpan.FromDays(14);
 
   /// <summary>
-  ///   How callers prove who they are, several methods being written <c>Xfcc,Token</c> or <c>Xfcc,Proxy</c>. With
+  ///   How callers prove who they are, several methods being written <c>Cert,Token</c> or <c>Cert,Headers</c>. With
   ///   <see cref="CallerAuthentication.None" />, requests are not authorized: every request is allowed
   /// </summary>
   public CallerAuthentication Authentication { get; set; }
@@ -87,7 +87,7 @@ public enum CallerAuthentication
   /// <summary>
   ///   Client certificate verified by the ingress and forwarded in <see cref="IdentityOptions.CertificateHeader" />
   /// </summary>
-  Xfcc = 1 << 0,
+  Cert = 1 << 0,
 
   /// <summary>
   ///   Bearer token, validated against <see cref="IdentityOptions.Authority" />, or written by a trusted proxy when
@@ -100,7 +100,7 @@ public enum CallerAuthentication
   ///   <see cref="IdentityOptions.UserHeader" /> and <see cref="IdentityOptions.RolesHeader" />: only for a Submitter
   ///   reachable solely through that proxy, since anyone else can write any user
   /// </summary>
-  Proxy = 1 << 2,
+  Headers = 1 << 2,
 }
 
 /// <summary>

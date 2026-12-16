@@ -76,7 +76,7 @@ public class AuthorizationReconcilerTestBase
                                               IEnumerable<PermissionSetOption>? sets   = null)
     => new()
        {
-         Authentication = CallerAuthentication.Xfcc,
+         Authentication = CallerAuthentication.Cert,
          ConfigRevision = revision,
          Grants         = (grants ?? []).ToList(),
          // The sets of the access model, as the deployment defines them, some redefined by the test

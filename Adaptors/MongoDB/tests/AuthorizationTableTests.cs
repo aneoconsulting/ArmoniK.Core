@@ -132,7 +132,7 @@ public class AuthorizationTableTests : AuthorizationTableTestBase
     Assert.That(await new AuthorizationReconciler(AuthorizationTable,
                                                   new AuthorizationOptions
                                                   {
-                                                    Authentication = CallerAuthentication.Xfcc,
+                                                    Authentication = CallerAuthentication.Cert,
                                                     ConfigRevision = 1,
                                                     PermissionSets =
                                                     [

@@ -202,7 +202,7 @@ public class MethodAuthorizationTest
                            }));
     Assert.That(targets.SessionId,
                 Is.EqualTo("s"));
-    Assert.That(targets.ReferencedResultIds,
+    Assert.That(targets.ResultIds,
                 Is.EquivalentTo(new[]
                                 {
                                   "payload",
@@ -575,7 +575,7 @@ public class CallerResolverTest
 {
   private static readonly CallerResolver Resolver = new(new AuthorizationOptions
                                                         {
-                                                          Authentication = CallerAuthentication.Xfcc | CallerAuthentication.Token,
+                                                          Authentication = CallerAuthentication.Cert | CallerAuthentication.Token,
                                                         },
                                                         new IdentityOptions());
 
@@ -665,7 +665,7 @@ public class CallerResolverTest
     var services = new ServiceCollection().AddLogging();
     services.AddArmoniKAuthorization(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
                                                                                       {
-                                                                                        ["Authorization:Authentication"] = "Xfcc",
+                                                                                        ["Authorization:Authentication"] = "Cert",
                                                                                       })
                                                                .Build(),
                                      NullLogger.Instance);
@@ -857,7 +857,7 @@ public class CallerResolverTest
   [Test]
   public async Task AUserWrittenByTheProxyNamesTheCaller()
   {
-    var caller = await Selecting(CallerAuthentication.Proxy)
+    var caller = await Selecting(CallerAuthentication.Headers)
                        .ResolveAsync(Request(("X-Forwarded-User", "alice@example.com"),
                                              ("X-Forwarded-Groups", "modelling-team,\u00e9quipe")))
                        .ConfigureAwait(false);
@@ -871,7 +871,7 @@ public class CallerResolverTest
                              "*",
                            }));
     Assert.That(caller.CredentialKind,
-                Is.EqualTo(CredentialKind.Proxy));
+                Is.EqualTo(CredentialKind.Headers));
   }
 
   [Test]
@@ -879,7 +879,7 @@ public class CallerResolverTest
   {
     var resolver = new CallerResolver(new AuthorizationOptions
                                       {
-                                        Authentication = CallerAuthentication.Proxy,
+                                        Authentication = CallerAuthentication.Headers,
                                       },
                                       new IdentityOptions
                                       {
@@ -898,7 +898,7 @@ public class CallerResolverTest
 
   [Test]
   public async Task TheProxyHeadersAreIgnoredWhenTheProxyIsNotSelected()
-    => Assert.That(await Selecting(CallerAuthentication.Xfcc | CallerAuthentication.Token)
+    => Assert.That(await Selecting(CallerAuthentication.Cert | CallerAuthentication.Token)
                          .ResolveAsync(Request(("X-Forwarded-User", "alice"),
                                                ("X-Forwarded-Groups", "team")))
                          .ConfigureAwait(false),
@@ -906,7 +906,7 @@ public class CallerResolverTest
 
   [Test]
   public void RolesWithoutAUserAreRefused()
-    => Assert.That(() => Selecting(CallerAuthentication.Proxy)
+    => Assert.That(() => Selecting(CallerAuthentication.Headers)
                      .ResolveAsync(Request(("X-Forwarded-Groups", "team"))),
                    Throws.InstanceOf<FormatException>());
 
@@ -916,7 +916,7 @@ public class CallerResolverTest
     var request = Request();
     request.Request.Headers["X-Forwarded-User"] = new StringValues(["alice", "bob"]);
 
-    Assert.That(() => Selecting(CallerAuthentication.Proxy)
+    Assert.That(() => Selecting(CallerAuthentication.Headers)
                   .ResolveAsync(request),
                 Throws.InstanceOf<FormatException>());
   }
@@ -927,7 +927,7 @@ public class CallerResolverTest
     var request = Request(("X-Forwarded-User", "alice"));
     request.Request.Headers["X-Forwarded-Groups"] = new StringValues(["a,b", "c"]);
 
-    var caller = await Selecting(CallerAuthentication.Proxy)
+    var caller = await Selecting(CallerAuthentication.Headers)
                        .ResolveAsync(request)
                        .ConfigureAwait(false);
 
@@ -942,14 +942,14 @@ public class CallerResolverTest
 
   [Test]
   public void AUserAndACertificateTogetherAreRefused()
-    => Assert.That(() => Selecting(CallerAuthentication.Xfcc | CallerAuthentication.Proxy)
+    => Assert.That(() => Selecting(CallerAuthentication.Cert | CallerAuthentication.Headers)
                      .ResolveAsync(Request(("X-Forwarded-User", "alice"),
                                            ("X-Forwarded-Client-Cert", Certificate("CN=client")))),
                    Throws.InstanceOf<FormatException>());
 
   [Test]
   public void AUserAndATokenTogetherAreRefused()
-    => Assert.That(() => Selecting(CallerAuthentication.Token | CallerAuthentication.Proxy)
+    => Assert.That(() => Selecting(CallerAuthentication.Token | CallerAuthentication.Headers)
                      .ResolveAsync(Request(("X-Forwarded-User", "alice"),
                                            ("Authorization", "Bearer x"))),
                    Throws.InstanceOf<FormatException>());
@@ -957,21 +957,21 @@ public class CallerResolverTest
   // A proxy in front of the control plane may forward the certificate header of callers it does not authenticate
   [Test]
   public async Task ACertificateIsIgnoredWhenOnlyTheProxyIsSelected()
-    => Assert.That((await Selecting(CallerAuthentication.Proxy)
+    => Assert.That((await Selecting(CallerAuthentication.Headers)
                           .ResolveAsync(Request(("X-Forwarded-User", "alice"),
                                                 ("X-Forwarded-Client-Cert", Certificate("CN=client"))))
                           .ConfigureAwait(false))!.Caller.Identity.Value,
                    Is.EqualTo("oid:alice"));
 
-  [TestCase(CallerAuthentication.Xfcc,
+  [TestCase(CallerAuthentication.Cert,
             "A client certificate is required")]
   [TestCase(CallerAuthentication.Token,
             "A token is required")]
-  [TestCase(CallerAuthentication.Proxy,
+  [TestCase(CallerAuthentication.Headers,
             "A user authenticated by the proxy is required")]
-  [TestCase(CallerAuthentication.Xfcc | CallerAuthentication.Token,
+  [TestCase(CallerAuthentication.Cert | CallerAuthentication.Token,
             "A token or a client certificate is required")]
-  [TestCase(CallerAuthentication.Xfcc | CallerAuthentication.Proxy,
+  [TestCase(CallerAuthentication.Cert | CallerAuthentication.Headers,
             "A client certificate or a user authenticated by the proxy is required")]
   public void TheMissingCredentialNamesTheSelectedMethods(CallerAuthentication authentication,
                                                           string               message)
@@ -1039,7 +1039,7 @@ public class AddArmoniKAuthorizationTest
     var services = new ServiceCollection();
 
     Assert.That(Add(services,
-                    Configuration(("Authorization:Authentication", "Xfcc"),
+                    Configuration(("Authorization:Authentication", "Cert"),
                                   ("Authorization:Grants:0:Id", "admin"),
                                   ("Authorization:Grants:0:Principal", "role:platform"),
                                   ("Authorization:Grants:0:PermissionSet", "cluster-admin"),
@@ -1068,10 +1068,10 @@ public class AddArmoniKAuthorizationTest
                 Is.True);
   }
 
-  // Environment variables are read as Authorization__Authentication=Xfcc,Token
-  [TestCase("Xfcc,Token")]
-  [TestCase("Xfcc, Token")]
-  [TestCase("Token,Xfcc")]
+  // Environment variables are read as Authorization__Authentication=Cert,Token
+  [TestCase("Cert,Token")]
+  [TestCase("Cert, Token")]
+  [TestCase("Token,Cert")]
   public void BothMethodsAreReadFromTheEnvironment(string value)
   {
     const string prefix = "ARMONIK_AUTHENTICATION_TEST_";
@@ -1113,7 +1113,7 @@ public class AddArmoniKAuthorizationTest
   [TestCase("15")]
   [TestCase("-1")]
   [TestCase("Mtls")]
-  [TestCase("Xfcc,Mtls")]
+  [TestCase("Cert,Mtls")]
   public void AnUnknownMethodPreventsStarting(string value)
     => Assert.That(() => Add(Configuration(("Authorization:Authentication", value),
                                            ("Identity:ValidateTokens", "false"))),
@@ -1126,11 +1126,11 @@ public class AddArmoniKAuthorizationTest
     => Assert.That(() => Add(Configuration(("Authorization:Enabled", value))),
                    Throws.InstanceOf<InvalidOperationException>()
                          .With.Message.Contains("Authorization:Authentication")
-                         .And.Message.Contains("Xfcc,Token"));
+                         .And.Message.Contains("Cert,Token"));
 
-  [TestCase("Proxy")]
-  [TestCase("Xfcc,Proxy")]
-  [TestCase("Xfcc, Token, Proxy")]
+  [TestCase("Headers")]
+  [TestCase("Cert,Headers")]
+  [TestCase("Cert, Token, Headers")]
   [TestCase("4")]
   public void TheProxyIsAMethod(string value)
     => Assert.That(Add(Configuration(("Authorization:Authentication", value),
@@ -1143,18 +1143,18 @@ public class AddArmoniKAuthorizationTest
             " ")]
   public void TheProxyRequiresItsHeaders(string key,
                                          string header)
-    => Assert.That(() => Add(Configuration(("Authorization:Authentication", "Proxy"),
+    => Assert.That(() => Add(Configuration(("Authorization:Authentication", "Headers"),
                                            (key, header))),
                    Throws.InstanceOf<InvalidOperationException>()
                          .With.Message.Contains(key));
 
-  [TestCase("Proxy",
+  [TestCase("Headers",
             "Identity:RolesHeader",
             "x-forwarded-user")]
-  [TestCase("Xfcc,Proxy",
+  [TestCase("Cert,Headers",
             "Identity:UserHeader",
             "X-Forwarded-Client-Cert")]
-  [TestCase("Token,Proxy",
+  [TestCase("Token,Headers",
             "Identity:RolesHeader",
             "authorization")]
   public void TheSelectedMethodsReadDistinctHeaders(string authentication,
@@ -1169,14 +1169,14 @@ public class AddArmoniKAuthorizationTest
   // Only the headers of the selected methods are compared
   [Test]
   public void AHeaderOfAMethodNotSelectedMayBeShared()
-    => Assert.That(Add(Configuration(("Authorization:Authentication", "Proxy"),
+    => Assert.That(Add(Configuration(("Authorization:Authentication", "Headers"),
                                      ("Identity:UserHeader", "X-Forwarded-Client-Cert"))),
                    Is.True);
 
   [TestCase("")]
   [TestCase(" ")]
   public void CertificatesRequireACertificateHeader(string header)
-    => Assert.That(() => Add(Configuration(("Authorization:Authentication", "Xfcc"),
+    => Assert.That(() => Add(Configuration(("Authorization:Authentication", "Cert"),
                                            ("Identity:CertificateHeader", header))),
                    Throws.InstanceOf<InvalidOperationException>()
                          .With.Message.Contains("CertificateHeader"));
@@ -1197,21 +1197,21 @@ public class AddArmoniKAuthorizationTest
             "Identity:Authority")]
   [TestCase("None",
             "Identity:CertificateHeader")]
-  [TestCase("Xfcc",
+  [TestCase("Cert",
             "Identity:Authority")]
-  [TestCase("Xfcc",
+  [TestCase("Cert",
             "Identity:ValidateTokens")]
-  [TestCase("Xfcc",
+  [TestCase("Cert",
             "Identity:SubjectClaim")]
   [TestCase("Token",
             "Identity:CertificateHeader")]
-  [TestCase("Xfcc",
+  [TestCase("Cert",
             "Identity:UserHeader")]
   [TestCase("Token",
             "Identity:RolesHeader")]
-  [TestCase("Proxy",
+  [TestCase("Headers",
             "Identity:CertificateHeader")]
-  [TestCase("Proxy",
+  [TestCase("Headers",
             "Identity:SubjectClaim")]
   public void TheSettingsOfAMethodNotSelectedAreWarnedAbout(string authentication,
                                                             string key)
@@ -1246,7 +1246,7 @@ public class AddArmoniKAuthorizationTest
     var logger = new Mock<ILogger>();
 
     Add(new ServiceCollection(),
-        Configuration(("Authorization:Authentication", "Xfcc,Token,Proxy"),
+        Configuration(("Authorization:Authentication", "Cert,Token,Headers"),
                       ("Identity:CertificateHeader", "X-Client-Cert"),
                       ("Identity:ValidateTokens", "false"),
                       ("Identity:SubjectClaim", "sub"),
@@ -1265,7 +1265,7 @@ public class AddArmoniKAuthorizationTest
   [TestCase("session.owner = request.caller")]
   [TestCase("session.createdUnder == request.caller")]
   public void ARefusedGrantPreventsStarting(string condition)
-    => Assert.That(() => Add(Configuration(("Authorization:Authentication", "Xfcc"),
+    => Assert.That(() => Add(Configuration(("Authorization:Authentication", "Cert"),
                                            ("Authorization:Grants:0:Id", "broken"),
                                            ("Authorization:Grants:0:Principal", "role:team"),
                                            ("Authorization:Grants:0:PermissionSet", "session-own"),
@@ -1355,7 +1355,7 @@ public class AddArmoniKAuthorizationTest
   [TestCase("14.00:00:00.001")]
   [TestCase("10675199.02:48:05.4775807")]
   public void AGrantCacheTtlOutOfRangePreventsStarting(string ttl)
-    => Assert.That(() => Add(Configuration(("Authorization:Authentication", "Xfcc"),
+    => Assert.That(() => Add(Configuration(("Authorization:Authentication", "Cert"),
                                            ("Authorization:GrantCacheTtl", ttl))),
                    Throws.InstanceOf<InvalidOperationException>()
                          .With.Message.Contains("GrantCacheTtl"));
@@ -1363,7 +1363,7 @@ public class AddArmoniKAuthorizationTest
   [TestCase("00:00:00.001")]
   [TestCase("14.00:00:00")]
   public void AGrantCacheTtlInRangeIsAccepted(string ttl)
-    => Assert.That(Add(Configuration(("Authorization:Authentication", "Xfcc"),
+    => Assert.That(Add(Configuration(("Authorization:Authentication", "Cert"),
                                      ("Authorization:GrantCacheTtl", ttl))),
                    Is.True);
 
@@ -1371,7 +1371,7 @@ public class AddArmoniKAuthorizationTest
   [TestCase("-00:00:00.001")]
   [TestCase("14.00:00:00.001")]
   public void AGrantReadTimeoutOutOfRangePreventsStarting(string timeout)
-    => Assert.That(() => Add(Configuration(("Authorization:Authentication", "Xfcc"),
+    => Assert.That(() => Add(Configuration(("Authorization:Authentication", "Cert"),
                                            ("Authorization:GrantReadTimeout", timeout))),
                    Throws.InstanceOf<InvalidOperationException>()
                          .With.Message.Contains("GrantReadTimeout"));
@@ -1379,7 +1379,7 @@ public class AddArmoniKAuthorizationTest
   [TestCase("00:00:00.001")]
   [TestCase("14.00:00:00")]
   public void AGrantReadTimeoutInRangeIsAccepted(string timeout)
-    => Assert.That(Add(Configuration(("Authorization:Authentication", "Xfcc"),
+    => Assert.That(Add(Configuration(("Authorization:Authentication", "Cert"),
                                      ("Authorization:GrantReadTimeout", timeout))),
                    Is.True);
 }

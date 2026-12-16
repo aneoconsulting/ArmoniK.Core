@@ -848,7 +848,7 @@ jobs:
           tools/retry.sh -w 60 -r 2 -- just tag=${VERSION} buildHtcmockClient
 
       # Keycloak tokens are validated by the control plane on ingress_tls (Token), and by oauth2-proxy on
-      # ingress_proxy, whose nginx writes their user and groups (Proxy)
+      # ingress_proxy, whose nginx writes their user and groups (Headers)
       - name: Deploy Core with authorization, Keycloak and oauth2-proxy
         run: |
           MONITOR_PREFIX="monitor/deploy/" tools/retry.sh -w 30 -- tools/monitor.sh \

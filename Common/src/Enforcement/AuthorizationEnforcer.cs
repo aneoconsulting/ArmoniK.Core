@@ -515,8 +515,7 @@ public class AuthorizationEnforcer
 
     // A request naming nothing acts on nothing and reveals nothing, as an empty list of tasks to cancel: allowed,
     // answered by the handler as without authorization. Ids that are all empty still name something, refused below.
-    if (targets.SessionId is null && targets.ListedSessionIds.Count == 0 && targets.TaskIds.Count == 0 && targets.ResultIds.Count == 0 &&
-        targets.ReferencedResultIds.Count                           == 0)
+    if (targets.SessionId is null && targets.ListedSessionIds.Count == 0 && targets.TaskIds.Count == 0 && targets.ResultIds.Count == 0)
     {
       Allow(service,
             method,
@@ -567,8 +566,7 @@ public class AuthorizationEnforcer
         sessionIds.UnionWith(found);
       }
 
-      var resultIds = targets.ResultIds.Concat(targets.ReferencedResultIds)
-                             .Where(id => !string.IsNullOrEmpty(id))
+      var resultIds = targets.ResultIds.Where(id => !string.IsNullOrEmpty(id))
                              .ToHashSet(StringComparer.Ordinal);
       if (resultIds.Count != 0)
       {
@@ -720,7 +718,7 @@ public class AuthorizationEnforcer
   private static Exception NotFound(RequestTargets targets)
     => targets.TaskIds.Count != 0
          ? new TaskNotFoundException("Task not found")
-         : targets.ResultIds.Count != 0 || targets.ReferencedResultIds.Count != 0
+         : targets.ResultIds.Count != 0
            ? new ResultNotFoundException("Result not found")
            : new SessionNotFoundException("Session not found");
 

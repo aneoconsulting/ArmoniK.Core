@@ -23,14 +23,14 @@ grafana      := "true"           # If true, deploy Grafana dashboards
 seq          := "true"           # If true, deploy Seq for structured log search (UI at http://localhost:9080)
 socket_type  := "unixdomainsocket" # Socket type for PollingAgent↔Worker communication: unixdomainsocket or tcp
 cinit        := "true"           # If true, run a one-shot init container to initialize the database before services start; services self-initialize when false
-authz        := "false"          # If true, authorize requests of client certificates (Xfcc) with the grants of TF_VAR_authorization
-keycloak     := "false"          # If true, deploy Keycloak and also authenticate its tokens (Xfcc,Token); requires authz
+authz        := "false"          # If true, authorize requests of client certificates (Cert) with the grants of TF_VAR_authorization
+keycloak     := "false"          # If true, deploy Keycloak and also authenticate its tokens (Cert,Token); requires authz
 kc_user          := "alice"          # Keycloak user; holds the modelling-team role
 kc_password      := "alice"
 kc_client_id     := "armonik-client" # other-client mints tokens for another audience
 kc_client_secret := "armonik-secret"
 kc_token         := ""               # Token presented by runHtcmockTokenRaw and runHtcmockProxyRaw
-proxy        := "false"          # If true, deploy oauth2-proxy behind the ingress_proxy ingress, which writes the user and groups of Keycloak tokens (Proxy); requires keycloak
+proxy        := "false"          # If true, deploy oauth2-proxy behind the ingress_proxy ingress, which writes the user and groups of Keycloak tokens (Headers); requires keycloak
 forged_user   := ""              # User sent by the HtcMock client as X-Forwarded-User, which the ingress must replace or drop
 forged_groups := ""              # Groups sent by the HtcMock client as X-Forwarded-Groups, likewise
 
@@ -105,9 +105,9 @@ export TF_VAR_enable_keycloak   := if keycloak == "true" { if authz == "true" { 
 # oauth2-proxy validates the Keycloak tokens presented to ingress_proxy
 export TF_VAR_enable_proxy      := if proxy == "true" { if keycloak == "true" { "true" } else { error("proxy=true requires keycloak=true: oauth2-proxy validates the tokens of Keycloak") } } else { proxy }
 
-# Callers authenticate with the generated mTLS client certificates (Xfcc), and with Keycloak tokens when it is deployed.
-# Terraform adds Proxy when oauth2-proxy is deployed
-authentication := if keycloak == "true" { "Xfcc,Token" } else { "Xfcc" }
+# Callers authenticate with the generated mTLS client certificates (Cert), and with Keycloak tokens when it is deployed.
+# Terraform adds Headers when oauth2-proxy is deployed
+authentication := if keycloak == "true" { "Cert,Token" } else { "Cert" }
 
 # Permission sets of the access model (none is shipped) and grants for the generated mTLS client certificate (cn:client)
 # and the Keycloak role modelling-team: create sessions in the default partition and own them, plus what sharing and
@@ -531,7 +531,7 @@ runHtcmockTokenRaw: buildHtcmockClient
     -e GrpcClient__ForgedGroups={{forged_groups}} \
     {{HTCMOCK_CLIENT_IMAGE}}
 
-# oauth2-proxy validates the token and nginx writes its user and groups, read with the Proxy method
+# oauth2-proxy validates the token and nginx writes its user and groups, read with the Headers method
 # Run HtcMock through the proxy ingress with a token fetched from Keycloak
 runHtcmockProxy: buildHtcmockClient
   #!/usr/bin/env bash
