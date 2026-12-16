@@ -34,8 +34,8 @@ namespace ArmoniK.Core.Common.Enforcement;
 /// </summary>
 /// <param name="Owner">Principal recorded as owner</param>
 /// <param name="CreatedUnder">Principals of the grants that permitted the creation</param>
-public sealed record SessionAuthorship(string                Owner,
-                                       IReadOnlyList<string> CreatedUnder);
+public sealed record SessionAuthorship(Principal                Owner,
+                                       IReadOnlyList<Principal> CreatedUnder);
 
 /// <summary>
 ///   What the authorization of a call leaves for its handler. Nothing is left when authorization is disabled
@@ -190,7 +190,8 @@ public static class AuthorizationState
 
     var shown = sessions.Where(session => engine.DecideOnSession(caller,
                                                                  Permission.DataDownload,
-                                                                 SessionDataFields.Facts(session))
+                                                                 SessionDataFields.Facts(session,
+                                                                                         sessionTable.Logger))
                                                 .Outcome == DecisionOutcome.Allow)
                         .Select(session => session.SessionId)
                         .ToHashSet();

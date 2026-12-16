@@ -98,5 +98,5 @@ public sealed record Decision(DecisionOutcome      Outcome,
 ///   Principals of every grant that conferred <c>session:create</c> and whose condition held, over every declared
 ///   partition; empty when refused
 /// </param>
-public sealed record SessionCreationDecision(Decision              Decision,
-                                             IReadOnlyList<string> CreatedUnder);
+public sealed record SessionCreationDecision(Decision                 Decision,
+                                             IReadOnlyList<Principal> CreatedUnder);

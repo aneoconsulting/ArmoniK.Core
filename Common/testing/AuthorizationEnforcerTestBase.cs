@@ -1433,8 +1433,8 @@ public class AuthorizationEnforcerTestBase
                       .ConfigureAwait(false);
 
       Assert.That(context.GetSessionAuthorship(),
-                  Is.EqualTo(new SessionAuthorship("cn:alice",
-                                                   ["role:modelling-team"]))
+                  Is.EqualTo(new SessionAuthorship(Principal.Parse("cn:alice"),
+                                                   [Principal.Parse("role:modelling-team")]))
                     .Using<SessionAuthorship>((a,
                                                b) => a.Owner == b.Owner && a.CreatedUnder.SequenceEqual(b.CreatedUnder)));
       Assert.That(Assert.ThrowsAsync<RpcException>(() => Authorize(Alice,
@@ -1552,7 +1552,7 @@ public class AuthorizationEnforcerTestBase
       var created = await Create("gpu")
                       .ConfigureAwait(false);
       Assert.That(created.GetSessionAuthorship()
-                         .CreatedUnder,
+                         .CreatedUnder.Select(principal => principal.Value),
                   Is.EqualTo(new[]
                              {
                                "role:gpu-team",

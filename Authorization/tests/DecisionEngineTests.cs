@@ -35,10 +35,15 @@ public class DecisionEngineTests
                                       List<string> DelegatedTo)
   {
     public SessionFacts Facts
-      => new(Owner,
-             CreatedUnder,
-             SharedWith,
-             DelegatedTo);
+      => new(Owner is null
+               ? null
+               : Principal.Parse(Owner),
+             CreatedUnder.Select(Principal.Parse)
+                         .ToList(),
+             SharedWith.Select(Principal.Parse)
+                       .ToList(),
+             DelegatedTo.Select(Principal.Parse)
+                        .ToList());
   }
 
   private static readonly SessionFields<StoredSession> Fields = new(session => session.Owner,
@@ -138,7 +143,7 @@ public class DecisionEngineTests
                              "prod",
                              "submit",
                            }));
-    Assert.That(creation.CreatedUnder,
+    Assert.That(creation.CreatedUnder.Select(principal => principal.Value),
                 Is.EqualTo(new[]
                            {
                              "role:modelling-team",
@@ -184,7 +189,7 @@ public class DecisionEngineTests
                                                 {
                                                   "anything",
                                                 })
-                         .CreatedUnder,
+                         .CreatedUnder.Select(principal => principal.Value),
                    Is.EqualTo(new[]
                               {
                                 "role:platform-team",

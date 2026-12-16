@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+using System;
 using System.Collections.Generic;
 
 namespace ArmoniK.Core.Authorization;
@@ -117,7 +118,7 @@ internal static class ConditionParser
     return (left.Kind, left.Text, op.Kind, right.Kind, right.Text) switch
            {
              (TokenKind.Identifier, SessionOwner, TokenKind.Equal, TokenKind.Identifier, RequestCaller) => new OwnerIsCaller(),
-             (TokenKind.String, var p, TokenKind.In, TokenKind.Identifier, SessionCreatedUnder) => new LiteralInCreatedUnder(Principal.Normalize(p)),
+             (TokenKind.String, var p, TokenKind.In, TokenKind.Identifier, SessionCreatedUnder) => new LiteralInCreatedUnder(ParsePrincipal(p)),
              (TokenKind.Identifier, GrantPrincipal, TokenKind.In, TokenKind.Identifier, SessionCreatedUnder) => new GrantPrincipalInCreatedUnder(),
              (TokenKind.Identifier, RequestCaller, TokenKind.In, TokenKind.Identifier, SessionSharedWith) => new CallerInSharedWith(),
              (TokenKind.Identifier, RequestCaller, TokenKind.In, TokenKind.Identifier, SessionDelegatedTo) => new CallerInDelegatedTo(),
@@ -126,6 +127,19 @@ internal static class ConditionParser
              (TokenKind.Identifier, RequestPartition, TokenKind.Equal, TokenKind.String, var q) => new PartitionIs(q),
              _ => throw new InvalidConditionException($"'{Display(left)} {op.Text} {Display(right)}' is not a supported form; supported forms are: {SupportedForms}"),
            };
+  }
+
+  private static Principal ParsePrincipal(string literal)
+  {
+    try
+    {
+      return Principal.Parse(literal);
+    }
+    catch (FormatException e)
+    {
+      throw new InvalidConditionException($"\"{literal}\" in session.createdUnder: {e.Message}",
+                                          e);
+    }
   }
 
   private static bool OperandIsList(Token token)

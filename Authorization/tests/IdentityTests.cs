@@ -53,7 +53,7 @@ public class TokenIdentityTests
 
     Assert.That(caller.CredentialKind,
                 Is.EqualTo(CredentialKind.Token));
-    Assert.That(caller.Caller.Expansion,
+    Assert.That(caller.Caller.Expansion.Select(principal => principal.Value),
                 Is.EqualTo(new[]
                            {
                              "oid:8f2c1e94-3b7a-4d21-9c5e-0a6b8d4f1e37",
@@ -139,7 +139,7 @@ public class ProxyIdentityTests
 
     Assert.That(caller.CredentialKind,
                 Is.EqualTo(CredentialKind.Headers));
-    Assert.That(caller.Caller.Expansion,
+    Assert.That(caller.Caller.Expansion.Select(principal => principal.Value),
                 Is.EqualTo(new[]
                            {
                              "oid:alice@example.com",
@@ -226,7 +226,7 @@ public class ProxyIdentityTests
   public void NamesBeyondAsciiAreKept()
     => Assert.That(Resolve(["élodie"],
                            "équipe")
-                   .Caller.Expansion,
+                   .Caller.Expansion.Select(principal => principal.Value),
                    Is.EqualTo(new[]
                               {
                                 "oid:élodie",

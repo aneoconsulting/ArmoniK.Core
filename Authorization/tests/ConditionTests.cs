@@ -36,9 +36,11 @@ public class ConditionTests
                                                                     session => session.SharedWith,
                                                                     session => session.DelegatedTo);
 
-  private const string Caller         = "oid:alice";
-  private const string GrantPrincipal = "role:modelling-team";
-  private const string Literal        = "role:other-team";
+  private const string Literal = "role:other-team";
+
+  private static readonly Principal Caller         = Principal.Parse("oid:alice");
+  private static readonly Principal GrantPrincipal = Principal.Parse("role:modelling-team");
+  private static readonly Principal Bob            = Principal.Parse("oid:bob");
 
   [TestCase("session.owner == request.caller",
             typeof(OwnerIsCaller))]
@@ -138,9 +140,9 @@ public class ConditionTests
     Assert.That(condition.IsAlways,
                 Is.True);
     Assert.That(condition.Eval(null,
-                               new RequestFacts("oid:x",
+                               new RequestFacts(Principal.Parse("oid:x"),
                                                 null),
-                               "role:a"),
+                               Principal.Parse("role:a")),
                 Is.True);
   }
 
@@ -154,6 +156,13 @@ public class ConditionTests
   public void ALiteralWithAnInvisibleCharacterIsRefused(string text)
     => Assert.That(() => Condition.Parse(text),
                    Throws.InstanceOf<InvalidConditionException>());
+
+  [TestCase("\"modelling-team\" in session.createdUnder")]
+  [TestCase("\"role: team\" in session.createdUnder")]
+  public void ALiteralThatIsNotAPrincipalIsRefused(string text)
+    => Assert.That(() => Condition.Parse(text),
+                   Throws.InstanceOf<InvalidConditionException>()
+                         .With.InnerException.InstanceOf<FormatException>());
 
   [TestCaseSource(nameof(VisibleLiterals))]
   public void ALiteralThatReadsAsItComparesIsAccepted(string text)
@@ -196,7 +205,7 @@ public class ConditionTests
                                                Fields,
                                                Caller,
                                                GrantPrincipal)
-                                .Compile()(new StoredSession(Caller,
+                                .Compile()(new StoredSession(Caller.Value,
                                                              [],
                                                              [],
                                                              [])),
@@ -233,9 +242,9 @@ public class ConditionTests
     var condition = Condition.Parse("\"role:e\u0301quipe\" in session.createdUnder");
 
     Assert.That(condition.Terms[0],
-                Is.EqualTo(new LiteralInCreatedUnder("role:\u00E9quipe")));
+                Is.EqualTo(new LiteralInCreatedUnder(Principal.Parse("role:\u00E9quipe"))));
     Assert.That(condition.Eval(new SessionFacts(null,
-                                                ["role:\u00E9quipe"],
+                                                [Principal.Parse("role:\u00E9quipe")],
                                                 [],
                                                 []),
                                new RequestFacts(Caller,
@@ -304,11 +313,11 @@ public class ConditionTests
     {
       var owner = (mask & 1) != 0
                     ? Caller
-                    : "oid:bob";
-      var createdUnder = new List<string>();
+                    : Bob;
+      var createdUnder = new List<Principal>();
       if ((mask & 2) != 0)
       {
-        createdUnder.Add(Literal);
+        createdUnder.Add(Principal.Parse(Literal));
       }
 
       if ((mask & 4) != 0)
@@ -316,9 +325,9 @@ public class ConditionTests
         createdUnder.Add(GrantPrincipal);
       }
 
-      var sharedWith = new List<string>
+      var sharedWith = new List<Principal>
                        {
-                         "oid:bob",
+                         Bob,
                        };
       if ((mask & 8) != 0)
       {
@@ -330,7 +339,7 @@ public class ConditionTests
         sharedWith.Add(GrantPrincipal);
       }
 
-      var delegatedTo = new List<string>();
+      var delegatedTo = new List<Principal>();
       if ((mask & 16) != 0)
       {
         delegatedTo.Add(Caller);
@@ -344,12 +353,16 @@ public class ConditionTests
       yield return (new SessionFacts(owner,
                                      createdUnder,
                                      sharedWith,
-                                     delegatedTo), new StoredSession(owner,
-                                                                     createdUnder,
-                                                                     sharedWith,
-                                                                     delegatedTo));
+                                     delegatedTo), new StoredSession(owner.Value,
+                                                                     Values(createdUnder),
+                                                                     Values(sharedWith),
+                                                                     Values(delegatedTo)));
     }
   }
+
+  private static List<string> Values(IEnumerable<Principal> principals)
+    => principals.Select(principal => principal.Value)
+                 .ToList();
 
   private static readonly string[] TermTexts =
   {

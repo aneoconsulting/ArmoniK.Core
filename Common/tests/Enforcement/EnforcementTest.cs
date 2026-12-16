@@ -607,7 +607,7 @@ public class CallerResolverTest
     var caller = await Resolver.ResolveAsync(Request(("X-Forwarded-Client-Cert", Certificate("CN=client, OU=supervisors"))))
                                .ConfigureAwait(false);
 
-    Assert.That(caller!.Caller.Expansion,
+    Assert.That(caller!.Caller.Expansion.Select(principal => principal.Value),
                 Is.EqualTo(new[]
                            {
                              "cn:client",
@@ -698,7 +698,7 @@ public class CallerResolverTest
                                .ResolveAsync(request)
                                .ConfigureAwait(false);
 
-    Assert.That(caller!.Caller.Expansion,
+    Assert.That(caller!.Caller.Expansion.Select(principal => principal.Value),
                 Is.EqualTo(new[]
                            {
                              "oid:alice",
@@ -862,7 +862,7 @@ public class CallerResolverTest
                                              ("X-Forwarded-Groups", "modelling-team,\u00e9quipe")))
                        .ConfigureAwait(false);
 
-    Assert.That(caller!.Caller.Expansion,
+    Assert.That(caller!.Caller.Expansion.Select(principal => principal.Value),
                 Is.EqualTo(new[]
                            {
                              "oid:alice@example.com",

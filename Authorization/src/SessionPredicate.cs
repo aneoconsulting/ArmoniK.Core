@@ -60,19 +60,22 @@ public static class SessionPredicate
   /// <param name="grantPrincipal">Principal of the grant being evaluated</param>
   /// <typeparam name="TSession">The stored session type</typeparam>
   /// <returns>The predicate</returns>
-  /// <remarks>A term reading the partition of the request holds on no session.</remarks>
+  /// <remarks>
+  ///   A term reading the partition of the request holds on no session. The principals are compared by their value, as
+  ///   stored.
+  /// </remarks>
   public static Expression<Func<TSession, bool>> FromCondition<TSession>(Condition               condition,
                                                                          SessionFields<TSession> fields,
-                                                                         string                  caller,
-                                                                         string                  grantPrincipal)
+                                                                         Principal               caller,
+                                                                         Principal               grantPrincipal)
   {
     var parameter = Expression.Parameter(typeof(TSession),
                                          "session");
     var body = condition.Terms.Select(term => TermBody(term,
                                                        fields,
                                                        parameter,
-                                                       caller,
-                                                       grantPrincipal))
+                                                       caller.Value,
+                                                       grantPrincipal.Value))
                         .Aggregate(Expression.AndAlso);
 
     return Expression.Lambda<Func<TSession, bool>>(body,
@@ -112,7 +115,7 @@ public static class SessionPredicate
                                                                typeof(string))),
          LiteralInCreatedUnder literal => Contains(fields.CreatedUnder,
                                                    parameter,
-                                                   literal.Principal),
+                                                   literal.Principal.Value),
          GrantPrincipalInCreatedUnder => Contains(fields.CreatedUnder,
                                                   parameter,
                                                   grantPrincipal),

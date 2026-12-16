@@ -283,8 +283,8 @@ public class SessionTableTestBase
 
       var predicate = SessionPredicate.FromCondition(Condition.Parse(condition),
                                                      SessionDataFields.Fields,
-                                                     "oid:alice",
-                                                     "role:team");
+                                                     Principal.Parse("oid:alice"),
+                                                     Principal.Parse("role:team"));
 
       var found = await SessionTable.FindSessionsAsync(predicate,
                                                        session => session.SessionId)
@@ -320,12 +320,12 @@ public class SessionTableTestBase
                                      {
                                        SessionPredicate.FromCondition(Condition.Parse("request.caller in session.sharedWith"),
                                                                       SessionDataFields.Fields,
-                                                                      "oid:alice",
-                                                                      "role:team"),
+                                                                      Principal.Parse("oid:alice"),
+                                                                      Principal.Parse("role:team")),
                                        SessionPredicate.FromCondition(Condition.Parse("session.owner == request.caller"),
                                                                       SessionDataFields.Fields,
-                                                                      "oid:alice",
-                                                                      "role:team"),
+                                                                      Principal.Parse("oid:alice"),
+                                                                      Principal.Parse("role:team")),
                                      });
       var none = SessionPredicate.Any(Array.Empty<Expression<Func<SessionData, bool>>>());
 

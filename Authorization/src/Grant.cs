@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -93,17 +94,6 @@ public static class GrantValidator
                    error);
     }
 
-    foreach (var literal in condition.Terms.OfType<LiteralInCreatedUnder>())
-    {
-      if (!Principal.TryParse(literal.Principal,
-                              out _))
-      {
-        throw Refuse(definition,
-                     InvalidGrantKind.MissingPrefix,
-                     $"\"{literal.Principal}\" in session.createdUnder does not name a principal");
-      }
-    }
-
     CheckReachable(definition,
                    set,
                    condition);
@@ -132,7 +122,10 @@ public static class GrantValidator
     }
     catch (InvalidConditionException e)
     {
-      throw new InvalidGrantException(InvalidGrantKind.Malformed,
+      // A literal that does not name a principal lacks its prefix, as the principal of the grant would
+      throw new InvalidGrantException(e.InnerException is FormatException
+                                        ? InvalidGrantKind.MissingPrefix
+                                        : InvalidGrantKind.Malformed,
                                       $"Grant '{definition.Id}' is refused: {e.Message}",
                                       e);
     }

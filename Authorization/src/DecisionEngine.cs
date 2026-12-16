@@ -52,9 +52,8 @@ public sealed record Caller
                                   nameof(roles));
     }
 
-    Expansion = Roles.Select(role => role.Value)
-                     .Prepend(Identity.Value)
-                     .Append(Principal.EveryoneValue)
+    Expansion = Roles.Prepend(Identity)
+                     .Append(Principal.Everyone)
                      .ToList();
   }
 
@@ -65,7 +64,7 @@ public sealed record Caller
   public IReadOnlyList<Principal> Roles { get; }
 
   /// <summary>The caller itself, every role it holds and <c>*</c></summary>
-  public IReadOnlyList<string> Expansion { get; }
+  public IReadOnlyList<Principal> Expansion { get; }
 }
 
 /// <summary>
@@ -95,7 +94,7 @@ public sealed record CallerDescription(IReadOnlyList<string> PermissionSets,
 /// </remarks>
 public sealed class DecisionEngine
 {
-  private readonly Dictionary<string, List<Grant>> byPrincipal_;
+  private readonly Dictionary<Principal, List<Grant>> byPrincipal_;
 
   /// <summary>
   ///   Build an engine over validated grants
@@ -106,11 +105,9 @@ public sealed class DecisionEngine
     Grants = grants.OrderBy(grant => grant.Id,
                             StringComparer.Ordinal)
                    .ToList();
-    byPrincipal_ = Grants.GroupBy(grant => grant.Principal.Value,
-                                  StringComparer.Ordinal)
+    byPrincipal_ = Grants.GroupBy(grant => grant.Principal)
                          .ToDictionary(group => group.Key,
-                                       group => group.ToList(),
-                                       StringComparer.Ordinal);
+                                       group => group.ToList());
   }
 
   /// <summary>The grants in force, ordered by identifier</summary>
@@ -203,7 +200,7 @@ public sealed class DecisionEngine
                                   Permission   required,
                                   SessionFacts session)
   {
-    var request = new RequestFacts(caller.Identity.Value,
+    var request = new RequestFacts(caller.Identity,
                                    null);
     var visible  = false;
     var allowing = new List<Grant>();
@@ -257,11 +254,11 @@ public sealed class DecisionEngine
     var required     = Permission.SessionCreate;
     var held         = Held(caller);
     var allowing     = new Dictionary<string, Grant>(StringComparer.Ordinal);
-    var createdUnder = new List<string>();
+    var createdUnder = new List<Principal>();
 
     foreach (var partition in partitions)
     {
-      var request = new RequestFacts(caller.Identity.Value,
+      var request = new RequestFacts(caller.Identity,
                                      partition);
       var pass = held.Where(grant => grant.PermissionSet.Permissions.Contains(required) && Holds(grant,
                                                                                                  null,
@@ -282,13 +279,13 @@ public sealed class DecisionEngine
                         grant);
       }
 
-      createdUnder.AddRange(pass.Select(grant => grant.Principal.Value));
+      createdUnder.AddRange(pass.Select(grant => grant.Principal));
     }
 
     return new SessionCreationDecision(Decision.Allow(allowing.Values.OrderBy(grant => grant.Id,
                                                                               StringComparer.Ordinal)
                                                               .ToList()),
-                                       createdUnder.Distinct(StringComparer.Ordinal)
+                                       createdUnder.Distinct()
                                                    .ToList());
   }
 
@@ -301,7 +298,7 @@ public sealed class DecisionEngine
   public Decision DecidePartitionRead(Caller caller,
                                       string partition)
   {
-    var request = new RequestFacts(caller.Identity.Value,
+    var request = new RequestFacts(caller.Identity,
                                    partition);
     var allowing = Held(caller)
                    .Where(grant => grant.PermissionSet.Permissions.Contains(Permission.PartitionRead) && Holds(grant,
@@ -339,8 +336,8 @@ public sealed class DecisionEngine
     return Authorization.SessionPredicate.Any(grants.Where(grant => grant.Condition.ReadsSession)
                                                     .Select(grant => Authorization.SessionPredicate.FromCondition(grant.Condition,
                                                                                                                   fields,
-                                                                                                                  caller.Identity.Value,
-                                                                                                                  grant.Principal.Value)));
+                                                                                                                  caller.Identity,
+                                                                                                                  grant.Principal)));
   }
 
   /// <summary>
@@ -398,5 +395,5 @@ public sealed class DecisionEngine
                             RequestFacts  request)
     => grant.Condition.Eval(session,
                             request,
-                            grant.Principal.Value);
+                            grant.Principal);
 }

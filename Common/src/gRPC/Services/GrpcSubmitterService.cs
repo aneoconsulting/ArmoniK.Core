@@ -114,8 +114,8 @@ public class GrpcSubmitterService : Api.gRPC.V1.Submitter.Submitter.SubmitterBas
     return await submitter_.CreateSession(request.PartitionIds,
                                           request.DefaultTaskOption.ToTaskOptions(),
                                           context.CancellationToken,
-                                          authorship?.Owner,
-                                          authorship?.CreatedUnder)
+                                          authorship?.Owner.Value,
+                                          authorship?.CreatedUnder.Select(principal => principal.Value))
                            .ConfigureAwait(false);
   }
 

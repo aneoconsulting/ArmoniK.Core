@@ -21,6 +21,8 @@ using System.Linq;
 using ArmoniK.Core.Authorization;
 using ArmoniK.Core.Common.Storage;
 
+using Microsoft.Extensions.Logging;
+
 namespace ArmoniK.Core.Common.Enforcement;
 
 /// <summary>
@@ -37,16 +39,47 @@ public static class SessionDataFields
                                                                  session => session.DelegatedTo);
 
   /// <summary>
-  ///   The facts a condition reads from a stored session
+  ///   The facts a condition reads from a stored session. A stored value that is not a principal is left out with a
+  ///   warning: it gives no access
   /// </summary>
   /// <param name="session">The stored session</param>
+  /// <param name="logger">Logger warned of the values left out</param>
   /// <returns>The facts</returns>
-  public static SessionFacts Facts(SessionData session)
-    => new(session.Owner,
-           ReadOnly(session.CreatedUnder),
-           ReadOnly(session.SharedWith),
-           ReadOnly(session.DelegatedTo));
+  public static SessionFacts Facts(SessionData session,
+                                   ILogger     logger)
+  {
+    return new SessionFacts(session.Owner is null
+                              ? null
+                              : Parse(session.Owner,
+                                      nameof(SessionData.Owner)),
+                            ParseAll(session.CreatedUnder,
+                                     nameof(SessionData.CreatedUnder)),
+                            ParseAll(session.SharedWith,
+                                     nameof(SessionData.SharedWith)),
+                            ParseAll(session.DelegatedTo,
+                                     nameof(SessionData.DelegatedTo)));
 
-  private static IReadOnlyCollection<string> ReadOnly(IList<string> list)
-    => list as IReadOnlyCollection<string> ?? list.ToList();
+    IReadOnlyCollection<Principal> ParseAll(IEnumerable<string> values,
+                                            string              field)
+      => values.Select(value => Parse(value,
+                                      field))
+               .OfType<Principal>()
+               .ToList();
+
+    Principal? Parse(string value,
+                     string field)
+    {
+      if (Principal.TryParse(value,
+                             out var principal))
+      {
+        return principal;
+      }
+
+      logger.LogWarning("Session {SessionId} records {Value} in {Field}, which is not a principal: it is ignored and gives no access",
+                        session.SessionId,
+                        value,
+                        field);
+      return null;
+    }
+  }
 }

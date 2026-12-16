@@ -28,18 +28,18 @@ namespace ArmoniK.Core.Authorization;
 /// <param name="CreatedUnder">Principals whose grants permitted the creation of the session</param>
 /// <param name="SharedWith">Principals the session is shared with</param>
 /// <param name="DelegatedTo">Principals the session is delegated to</param>
-public sealed record SessionFacts(string?                     Owner,
-                                  IReadOnlyCollection<string> CreatedUnder,
-                                  IReadOnlyCollection<string> SharedWith,
-                                  IReadOnlyCollection<string> DelegatedTo);
+public sealed record SessionFacts(Principal?                     Owner,
+                                  IReadOnlyCollection<Principal> CreatedUnder,
+                                  IReadOnlyCollection<Principal> SharedWith,
+                                  IReadOnlyCollection<Principal> DelegatedTo);
 
 /// <summary>
 ///   Facts about the request, as read by a condition
 /// </summary>
 /// <param name="Caller">Principal of whoever makes the request</param>
 /// <param name="Partition">Partition the request puts in play, null when it puts none</param>
-public sealed record RequestFacts(string  Caller,
-                                  string? Partition);
+public sealed record RequestFacts(Principal Caller,
+                                  string?   Partition);
 
 /// <summary>
 ///   One term of a condition. Terms are the closed set of forms of the access model
@@ -66,7 +66,7 @@ public abstract record Term
   /// <returns>Whether the term holds</returns>
   public abstract bool Eval(SessionFacts? session,
                             RequestFacts  request,
-                            string        grantPrincipal);
+                            Principal     grantPrincipal);
 
   /// <summary>
   ///   Render the term
@@ -98,10 +98,8 @@ public sealed record OwnerIsCaller : Term
   /// <inheritdoc />
   public override bool Eval(SessionFacts? session,
                             RequestFacts  request,
-                            string        grantPrincipal)
-    => session?.Owner is not null && string.Equals(session.Owner,
-                                                   request.Caller,
-                                                   StringComparison.Ordinal);
+                            Principal     grantPrincipal)
+    => session?.Owner is not null && session.Owner == request.Caller;
 
   /// <inheritdoc />
   public override string Render(bool withLiterals)
@@ -112,7 +110,7 @@ public sealed record OwnerIsCaller : Term
 ///   <c>"P" in session.createdUnder</c>
 /// </summary>
 /// <param name="Principal">The principal written in the grant</param>
-public sealed record LiteralInCreatedUnder(string Principal) : Term
+public sealed record LiteralInCreatedUnder(Principal Principal) : Term
 {
   /// <inheritdoc />
   public override bool ReadsSession
@@ -121,13 +119,12 @@ public sealed record LiteralInCreatedUnder(string Principal) : Term
   /// <inheritdoc />
   public override bool Eval(SessionFacts? session,
                             RequestFacts  request,
-                            string        grantPrincipal)
-    => session is not null && session.CreatedUnder.Contains(Principal,
-                                                            StringComparer.Ordinal);
+                            Principal     grantPrincipal)
+    => session is not null && session.CreatedUnder.Contains(Principal);
 
   /// <inheritdoc />
   public override string Render(bool withLiterals)
-    => $"{Quote(Principal, withLiterals)} in session.createdUnder";
+    => $"{Quote(Principal.Value, withLiterals)} in session.createdUnder";
 }
 
 /// <summary>
@@ -142,9 +139,8 @@ public sealed record GrantPrincipalInCreatedUnder : Term
   /// <inheritdoc />
   public override bool Eval(SessionFacts? session,
                             RequestFacts  request,
-                            string        grantPrincipal)
-    => session is not null && session.CreatedUnder.Contains(grantPrincipal,
-                                                            StringComparer.Ordinal);
+                            Principal     grantPrincipal)
+    => session is not null && session.CreatedUnder.Contains(grantPrincipal);
 
   /// <inheritdoc />
   public override string Render(bool withLiterals)
@@ -163,9 +159,8 @@ public sealed record CallerInSharedWith : Term
   /// <inheritdoc />
   public override bool Eval(SessionFacts? session,
                             RequestFacts  request,
-                            string        grantPrincipal)
-    => session is not null && session.SharedWith.Contains(request.Caller,
-                                                          StringComparer.Ordinal);
+                            Principal     grantPrincipal)
+    => session is not null && session.SharedWith.Contains(request.Caller);
 
   /// <inheritdoc />
   public override string Render(bool withLiterals)
@@ -184,9 +179,8 @@ public sealed record CallerInDelegatedTo : Term
   /// <inheritdoc />
   public override bool Eval(SessionFacts? session,
                             RequestFacts  request,
-                            string        grantPrincipal)
-    => session is not null && session.DelegatedTo.Contains(request.Caller,
-                                                           StringComparer.Ordinal);
+                            Principal     grantPrincipal)
+    => session is not null && session.DelegatedTo.Contains(request.Caller);
 
   /// <inheritdoc />
   public override string Render(bool withLiterals)
@@ -205,9 +199,8 @@ public sealed record GrantPrincipalInSharedWith : Term
   /// <inheritdoc />
   public override bool Eval(SessionFacts? session,
                             RequestFacts  request,
-                            string        grantPrincipal)
-    => session is not null && session.SharedWith.Contains(grantPrincipal,
-                                                          StringComparer.Ordinal);
+                            Principal     grantPrincipal)
+    => session is not null && session.SharedWith.Contains(grantPrincipal);
 
   /// <inheritdoc />
   public override string Render(bool withLiterals)
@@ -226,9 +219,8 @@ public sealed record GrantPrincipalInDelegatedTo : Term
   /// <inheritdoc />
   public override bool Eval(SessionFacts? session,
                             RequestFacts  request,
-                            string        grantPrincipal)
-    => session is not null && session.DelegatedTo.Contains(grantPrincipal,
-                                                           StringComparer.Ordinal);
+                            Principal     grantPrincipal)
+    => session is not null && session.DelegatedTo.Contains(grantPrincipal);
 
   /// <inheritdoc />
   public override string Render(bool withLiterals)
@@ -248,7 +240,7 @@ public sealed record PartitionIs(string Partition) : Term
   /// <inheritdoc />
   public override bool Eval(SessionFacts? session,
                             RequestFacts  request,
-                            string        grantPrincipal)
+                            Principal     grantPrincipal)
     => request.Partition is not null && string.Equals(request.Partition,
                                                       Partition,
                                                       StringComparison.Ordinal);
@@ -306,7 +298,7 @@ public sealed class Condition : IEquatable<Condition>
   /// <returns>Whether every term holds</returns>
   public bool Eval(SessionFacts? session,
                    RequestFacts  request,
-                   string        grantPrincipal)
+                   Principal     grantPrincipal)
     => Terms.All(term => term.Eval(session,
                                    request,
                                    grantPrincipal));

@@ -192,8 +192,8 @@ public class GrpcSessionsService : Sessions.SessionsBase
                                                                     request.DefaultTaskOption.ToTaskOptions(),
                                                                     submitterOptions_.DefaultPartition,
                                                                     context.CancellationToken,
-                                                                    authorship?.Owner,
-                                                                    authorship?.CreatedUnder)
+                                                                    authorship?.Owner.Value,
+                                                                    authorship?.CreatedUnder.Select(principal => principal.Value))
                                                      .ConfigureAwait(false),
            };
   }

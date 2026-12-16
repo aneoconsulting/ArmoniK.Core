@@ -387,7 +387,7 @@ public class AuthorizationEnforcer
             engine.Generation);
 
     AuthorizationState.SetAuthorship(context,
-                                     new SessionAuthorship(caller.Caller.Identity.Value,
+                                     new SessionAuthorship(caller.Caller.Identity,
                                                            creation.CreatedUnder));
   }
 
@@ -605,7 +605,8 @@ public class AuthorizationEnforcer
     var decisions = sessions.Values.ToDictionary(session => session.SessionId,
                                                  session =>
                                                  {
-                                                   var facts = SessionDataFields.Facts(session);
+                                                   var facts = SessionDataFields.Facts(session,
+                                                                                       logger_);
                                                    return rule.Permissions.Select(permission => engine.DecideOnSession(caller.Caller,
                                                                                                                        permission,
                                                                                                                        facts))
