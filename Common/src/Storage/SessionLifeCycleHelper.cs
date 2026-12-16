@@ -46,6 +46,9 @@ public static class SessionLifeCycleHelper
   ///   The ID of the created session
   /// </returns>
   /// <exception cref="PartitionNotFoundException">when the partition is not found</exception>
+  /// <exception cref="PartitionNotInSessionException">
+  ///   when the creation was authorized and the partition of the default task options is not one of the session
+  /// </exception>
   public static async Task<string> CreateSession(ISessionTable        sessionTable,
                                                  IPartitionTable      partitionTable,
                                                  IList<string>        partitionIds,
@@ -76,6 +79,16 @@ public static class SessionLifeCycleHelper
                            };
     }
 
+    // An authorized creation was decided on the partitions of the session only: its default task options must use one
+    // of them, or the session would run tasks in a partition its creation was not decided on. Checked once the creation
+    // is allowed, so that a caller refused learns nothing of the partitions, the default one included
+    if (owner is not null && !partitionIds.Contains(defaultTaskOptions.PartitionId))
+    {
+      throw new
+        PartitionNotInSessionException($"The partition {defaultTaskOptions.PartitionId} of the default task options is not one of the partitions of the session: " +
+                                       $"[{string.Join(", ", partitionIds.Distinct())}]");
+    }
+
     if (!await partitionTable.ArePartitionsExistingAsync(new[]
                                                          {
                                                            defaultTaskOptions.PartitionId,
@@ -99,8 +112,8 @@ public static class SessionLifeCycleHelper
   ///   The partitions a session creation puts in play: the declared partitions, the default one when none is declared
   /// </summary>
   /// <remarks>
-  ///   The partition of the default task options is not one of them: it must be one of these, see
-  ///   <see cref="TaskOptionsPartition" />, so that a session never uses a partition its creation was not decided on
+  ///   The partition of the default task options is not one of them: an authorized creation checks that it is one of
+  ///   these, see <see cref="CreateSession" />, so that a session never uses a partition its creation was not decided on
   /// </remarks>
   /// <param name="partitionIds">Partitions declared by the request</param>
   /// <param name="defaultPartition">Default partition of the deployment</param>
@@ -114,19 +127,6 @@ public static class SessionLifeCycleHelper
              ? [defaultPartition]
              : partitions;
   }
-
-  /// <summary>
-  ///   The partition of the default task options of a session creation: the one requested, the default one when none is
-  ///   requested
-  /// </summary>
-  /// <param name="taskOptionsPartition">Partition of the default task options of the request</param>
-  /// <param name="defaultPartition">Default partition of the deployment</param>
-  /// <returns>The partition</returns>
-  public static string TaskOptionsPartition(string? taskOptionsPartition,
-                                            string  defaultPartition)
-    => string.IsNullOrEmpty(taskOptionsPartition)
-         ? defaultPartition
-         : taskOptionsPartition;
 
   /// <summary>
   ///   Whether a session creation declares no partition, and is then put in the default one

@@ -150,8 +150,8 @@ public sealed record RequestTargets(string?                     SessionId,
 /// </param>
 /// <param name="Listing">What the listing returns, for <see cref="RuleKind.Listing" /></param>
 /// <param name="Creation">
-///   Partitions declared and partition of the default task options, for
-///   <see cref="RuleKind.SessionCreation" />
+///   Partitions declared, for <see cref="RuleKind.SessionCreation" />. The partition of the default task options is
+///   checked by the creation, in <c>SessionLifeCycleHelper.CreateSession</c>
 /// </param>
 /// <param name="ListedTargets">
 ///   Sessions, tasks or results the filter of the request confines a listing of tasks or results to, null when a
@@ -161,14 +161,14 @@ public sealed record RequestTargets(string?                     SessionId,
 ///   Whether the handler reads the results the request names, which the decision then reads whole and leaves to it
 /// </param>
 /// <param name="Instead">What to call instead, for <see cref="RuleKind.Unsupported" /></param>
-public sealed record MethodRule(RuleKind                                                                   Kind,
-                                IReadOnlyList<Permission>                                                  Permissions,
-                                Func<object, RequestTargets>?                                              Extract       = null,
-                                ListingTarget                                                              Listing       = ListingTarget.Sessions,
-                                Func<object, (IReadOnlyCollection<string> Declared, string? TaskOptions)>? Creation      = null,
-                                Func<object, RequestTargets?>?                                             ListedTargets = null,
-                                bool                                                                       KeepsResults  = false,
-                                string?                                                                    Instead       = null)
+public sealed record MethodRule(RuleKind                                   Kind,
+                                IReadOnlyList<Permission>                  Permissions,
+                                Func<object, RequestTargets>?              Extract       = null,
+                                ListingTarget                              Listing       = ListingTarget.Sessions,
+                                Func<object, IReadOnlyCollection<string>>? Creation      = null,
+                                Func<object, RequestTargets?>?             ListedTargets = null,
+                                bool                                       KeepsResults  = false,
+                                string?                                    Instead       = null)
 {
   /// <summary>
   ///   Whether deciding reads the request, so that a request stream is decided on its first message rather than before
@@ -190,13 +190,8 @@ public static class MethodAuthorization
                                                                                                       nameof(GrpcSessionsService.CreateSession))] =
                                                                                                       new MethodRule(RuleKind.SessionCreation,
                                                                                                                      [Permission.SessionCreate],
-                                                                                                                     Creation: request =>
-                                                                                                                               {
-                                                                                                                                 var r = (CreateSessionRequest)request;
-                                                                                                                                 return (r.PartitionIds,
-                                                                                                                                         r.DefaultTaskOption
-                                                                                                                                          ?.PartitionId);
-                                                                                                                               }),
+                                                                                                                     Creation: request => ((CreateSessionRequest)request)
+                                                                                                                                 .PartitionIds),
                                                                                                     [(nameof(GrpcSessionsService),
                                                                                                       nameof(GrpcSessionsService.GetSession))] =
                                                                                                       OnSession<GetSessionRequest>(r => r.SessionId,
@@ -374,15 +369,10 @@ public static class MethodAuthorization
                                                                                                       nameof(GrpcSubmitterService.CreateSession))] =
                                                                                                       new MethodRule(RuleKind.SessionCreation,
                                                                                                                      [Permission.SessionCreate],
-                                                                                                                     Creation: request =>
-                                                                                                                               {
-                                                                                                                                 var r =
-                                                                                                                                   (Api.gRPC.V1.Submitter.
-                                                                                                                                     CreateSessionRequest)request;
-                                                                                                                                 return (r.PartitionIds,
-                                                                                                                                         r.DefaultTaskOption
-                                                                                                                                          ?.PartitionId);
-                                                                                                                               }),
+                                                                                                                     Creation: request
+                                                                                                                                 => ((Api.gRPC.V1.Submitter.
+                                                                                                                                        CreateSessionRequest)request)
+                                                                                                                                 .PartitionIds),
                                                                                                     [(nameof(GrpcSubmitterService),
                                                                                                       nameof(GrpcSubmitterService.CancelSession))] =
                                                                                                       OnSession<Session>(r => r.Id,

@@ -370,30 +370,12 @@ public class AuthorizationEnforcer
                                      object              request,
                                      ServerCallContext   context)
   {
-    var (declared, taskOptions) = rule.Creation!(request);
+    var declared = rule.Creation!(request);
     var partitions = SessionLifeCycleHelper.EffectivePartitions(declared,
                                                                 options_.DefaultPartition);
 
     var creation = engine.DecideSessionCreation(caller.Caller,
                                                 partitions);
-
-    // Only the declared partitions are decided on: the default task options must use one of them, or the session would
-    // run tasks in a partition its creation was not decided on. Checked once the creation is allowed, so that a caller
-    // refused learns nothing of the partitions, the default one included
-    var optionsPartition = SessionLifeCycleHelper.TaskOptionsPartition(taskOptions,
-                                                                       options_.DefaultPartition);
-    if (creation.Decision.IsAllowed && !partitions.Contains(optionsPartition))
-    {
-      Invalid(service,
-              method,
-              caller,
-              rule,
-              partitions,
-              "partition of the default task options not declared");
-      throw new RpcException(new Status(StatusCode.InvalidArgument,
-                                        $"The partition {optionsPartition} of the default task options is not one of the partitions of the session: " +
-                                        $"[{string.Join(", ", partitions)}]"));
-    }
 
     Enforce(service,
             method,

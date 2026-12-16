@@ -1558,11 +1558,10 @@ public class AuthorizationEnforcerTestBase
                                "role:gpu-team",
                              }));
 
-      // Default task options in a partition that is not declared, explicitly or by default, are refused
-      Assert.That(Assert.ThrowsAsync<RpcException>(() => Create(""))!.StatusCode,
-                  Is.EqualTo(StatusCode.InvalidArgument));
-      Assert.That(Assert.ThrowsAsync<RpcException>(() => Create("part0"))!.StatusCode,
-                  Is.EqualTo(StatusCode.InvalidArgument));
+      // Default task options in a partition that is not declared are refused by the creation itself, see
+      // SessionLifeCycleHelperTest: the decision is on the declared partitions only
+      await Create("part0")
+        .ConfigureAwait(false);
     }
   }
 

@@ -21,6 +21,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
+using ArmoniK.Core.Common.Exceptions;
 using ArmoniK.Core.Common.Storage;
 
 using Moq;
@@ -112,4 +113,65 @@ public class SessionLifeCycleHelperTest
                              DefaultPartition,
                            }));
   }
+
+  private static Task<string> Create(string   optionsPartition,
+                                     string?  owner,
+                                     string[] declared)
+  {
+    var partitionTable = new Mock<IPartitionTable>();
+    partitionTable.Setup(table => table.ArePartitionsExistingAsync(It.IsAny<IEnumerable<string>>(),
+                                                                   It.IsAny<CancellationToken>()))
+                  .ReturnsAsync(true);
+    var sessionTable = new Mock<ISessionTable>();
+    sessionTable.Setup(table => table.SetSessionDataAsync(It.IsAny<IEnumerable<string>>(),
+                                                          It.IsAny<TaskOptions>(),
+                                                          It.IsAny<string?>(),
+                                                          It.IsAny<IEnumerable<string>>(),
+                                                          It.IsAny<CancellationToken>()))
+                .ReturnsAsync("session");
+
+    return SessionLifeCycleHelper.CreateSession(sessionTable.Object,
+                                                partitionTable.Object,
+                                                declared.ToList(),
+                                                new TaskOptions(new Dictionary<string, string>(),
+                                                                TimeSpan.FromSeconds(1),
+                                                                1,
+                                                                1,
+                                                                "",
+                                                                "",
+                                                                "",
+                                                                "",
+                                                                "",
+                                                                "") with
+                                                {
+                                                  PartitionId = optionsPartition,
+                                                },
+                                                DefaultPartition,
+                                                CancellationToken.None,
+                                                owner,
+                                                []);
+  }
+
+  [TestCase("other")]
+  [TestCase("")]
+  public void AnAuthorizedCreationRefusesDefaultTaskOptionsInAPartitionNotDeclared(string optionsPartition)
+    => Assert.ThrowsAsync<PartitionNotInSessionException>(() => Create(optionsPartition,
+                                                                       "user:alice",
+                                                                       ["gpu"]));
+
+  [Test]
+  public async Task AnAuthorizedCreationAcceptsDefaultTaskOptionsInADeclaredPartition()
+    => Assert.That(await Create("gpu",
+                                "user:alice",
+                                ["gpu"])
+                     .ConfigureAwait(false),
+                   Is.EqualTo("session"));
+
+  [Test]
+  public async Task ACreationWithoutAuthorizationKeepsDefaultTaskOptionsInAnyPartition()
+    => Assert.That(await Create("other",
+                                null,
+                                ["gpu"])
+                     .ConfigureAwait(false),
+                   Is.EqualTo("session"));
 }
