@@ -19,6 +19,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Threading;
 using System.Threading.Tasks;
 
 using ArmoniK.Core.Authorization;
@@ -493,11 +494,11 @@ public class AuthorizationEnforcer
                                                                         RequestTargets      targets,
                                                                         ServerCallContext   context)
   {
-    var cancellationToken = context.CancellationToken;
+    var named = NamedIds.Of(targets);
 
     // A request naming nothing acts on nothing and reveals nothing, as an empty list of tasks to cancel: allowed,
-    // answered by the handler as without authorization. Ids that are all empty still name something, refused below.
-    if (targets.SessionId is null && targets.ListedSessionIds.Count == 0 && targets.TaskIds.Count == 0 && targets.ResultIds.Count == 0)
+    // answered by the handler as without authorization. An empty id still names something, refused as absent.
+    if (named.IsEmpty)
     {
       Allow(service,
             method,
@@ -509,207 +510,45 @@ public class AuthorizationEnforcer
       return [];
     }
 
-    async Task<List<SessionData>> ReadSessionsAsync(IReadOnlyCollection<string> ids)
-      => await sessionTable_.FindSessionsAsync(session => ids.Contains(session.SessionId),
-                                               session => session,
-                                               cancellationToken)
-                            .ToListAsync(cancellationToken)
-                            .ConfigureAwait(false);
+    var resolved = await ResolveAsync(named,
+                                      rule.KeepsResults,
+                                      context.CancellationToken)
+                     .ConfigureAwait(false);
 
-    async Task<List<(string TaskId, string SessionId)>> LookUpTasksAsync(HashSet<string> ids)
-      => await taskTable_.FindTasksAsync(task => ids.Contains(task.TaskId),
-                                         task => new
-                                                 {
-                                                   task.TaskId,
-                                                   task.SessionId,
-                                                 },
-                                         cancellationToken)
-                         .Select(task => (task.TaskId, task.SessionId))
-                         .ToListAsync(cancellationToken)
-                         .ConfigureAwait(false);
+    IReadOnlyDictionary<string, IReadOnlyList<Decision>> decisions = resolved.Sessions.Values.ToDictionary(session => session.SessionId,
+                                                                                                           session => DecideOnSession(caller,
+                                                                                                                                      rule,
+                                                                                                                                      engine,
+                                                                                                                                      session),
+                                                                                                           StringComparer.Ordinal);
 
-    // Whole rows only for the handlers reading them, so that they do not read them again
-    async Task<(List<(string ResultId, string SessionId)> Found, List<Result>? Rows)> LookUpResultsAsync(HashSet<string> ids)
-    {
-      Expression<Func<Result, bool>> namedResults = result => ids.Contains(result.ResultId);
-      if (rule.KeepsResults)
-      {
-        var rows = await resultTable_.GetResults(namedResults,
-                                                 result => result,
-                                                 cancellationToken)
-                                     .ToListAsync(cancellationToken)
-                                     .ConfigureAwait(false);
-        return (rows.Select(result => (result.ResultId, result.SessionId))
-                    .ToList(), rows);
-      }
-
-      return (await resultTable_.GetResults(namedResults,
-                                            result => new
-                                                      {
-                                                        result.ResultId,
-                                                        result.SessionId,
-                                                      },
-                                            cancellationToken)
-                                .Select(result => (result.ResultId, result.SessionId))
-                                .ToListAsync(cancellationToken)
-                                .ConfigureAwait(false), null);
-    }
-
-    var namedSessionIds = targets.ListedSessionIds.ToHashSet(StringComparer.Ordinal);
-    if (targets.SessionId is not null)
-    {
-      namedSessionIds.Add(targets.SessionId);
-    }
-
-    var taskIds = targets.TaskIds.ToHashSet(StringComparer.Ordinal);
-    // Empty result ids are left out; a request naming nothing else is refused below as absent, deciding on no session
-    // would allow it
-    var resultIds = targets.ResultIds.Where(id => !string.IsNullOrEmpty(id))
-                           .ToHashSet(StringComparer.Ordinal);
-
-    // The sessions named are read while the tasks and results are looked up
-    var namedRead = namedSessionIds.Count == 0
-                      ? Task.FromResult(new List<SessionData>())
-                      : ReadSessionsAsync(namedSessionIds);
-    var taskLookup = taskIds.Count == 0
-                       ? Task.FromResult(new List<(string TaskId, string SessionId)>())
-                       : LookUpTasksAsync(taskIds);
-    var resultLookup = resultIds.Count == 0
-                         ? Task.FromResult((new List<(string ResultId, string SessionId)>(), (List<Result>?)null))
-                         : LookUpResultsAsync(resultIds);
-    await Task.WhenAll(namedRead,
-                       taskLookup,
-                       resultLookup)
-              .ConfigureAwait(false);
-
-    var tasks = await taskLookup.ConfigureAwait(false);
-    var (results, resultRows) = await resultLookup.ConfigureAwait(false);
-    var sessions = (await namedRead.ConfigureAwait(false)).ToDictionary(session => session.SessionId,
-                                                                        StringComparer.Ordinal);
-    var otherSessionIds = tasks.Select(task => task.SessionId)
-                               .Concat(results.Select(result => result.SessionId))
-                               .Where(id => !sessions.ContainsKey(id))
-                               .ToHashSet(StringComparer.Ordinal);
-    if (otherSessionIds.Count != 0)
-    {
-      foreach (var session in await ReadSessionsAsync(otherSessionIds)
-                                .ConfigureAwait(false))
-      {
-        sessions[session.SessionId] = session;
-      }
-    }
-
-    AuthorizationState.SetResolvedSessions(context,
-                                           sessions.Values);
-
-    var decisions = sessions.Values.ToDictionary(session => session.SessionId,
-                                                 session =>
-                                                 {
-                                                   var facts = SessionDataFields.Facts(session,
-                                                                                       logger_);
-                                                   return rule.Permissions.Select(permission => engine.DecideOnSession(caller.Caller,
-                                                                                                                       permission,
-                                                                                                                       facts))
-                                                              .ToList();
-                                                 },
-                                                 StringComparer.Ordinal);
-
-    // The refusal on the sessions given, null when they all allow: a session absent or that the caller cannot see comes
-    // before one the caller sees without the permission
-    (DecisionOutcome Outcome, string Reason)? RefusalOn(IEnumerable<string> sessionIds)
-    {
-      (DecisionOutcome Outcome, string Reason)? forbidden = null;
-      foreach (var sessionId in sessionIds)
-      {
-        if (!decisions.TryGetValue(sessionId,
-                                   out var sessionDecisions))
+    if (TargetDecision.FirstRefusal(targets,
+                                    named,
+                                    resolved,
+                                    decisions) is
         {
-          return (DecisionOutcome.NotFound, "session not found");
-        }
-
-        foreach (var decision in sessionDecisions)
-        {
-          if (decision.Outcome == DecisionOutcome.NotFound)
-          {
-            return (decision.Outcome, decision.Reason.ToString());
-          }
-
-          if (decision.Outcome == DecisionOutcome.Forbidden)
-          {
-            forbidden ??= (decision.Outcome, decision.Reason.ToString());
-          }
-        }
-      }
-
-      return forbidden;
-    }
-
-    // Decided in this order: the sessions named, then the tasks, then the results. What the caller cannot see is
-    // answered as absent, as what does not exist, and what it sees without the permission as forbidden
-    void Decide(IReadOnlyCollection<string> audited,
-                string?                     absent,
-                IEnumerable<string>         sessionIds,
-                Func<Exception>             notFound)
+        } refusal)
     {
-      if ((absent is null
-             ? RefusalOn(sessionIds)
-             : (DecisionOutcome.NotFound, absent)) is not
-          {
-          } refusal)
-      {
-        return;
-      }
-
       Refuse(service,
              method,
              caller,
              rule,
-             audited,
+             refusal.Targets,
              refusal.Reason,
              refusal.Outcome);
-      throw refusal.Outcome == DecisionOutcome.NotFound
-              ? notFound()
-              : new RpcException(new Status(StatusCode.PermissionDenied,
-                                            "Not authorized"));
+      throw refusal.ToException();
     }
 
-    Decide(namedSessionIds,
-           null,
-           namedSessionIds,
-           () => new SessionNotFoundException("Session not found"));
-
-    // Tasks and results named next to a session must belong to it; those of a listing are not confined by the sessions
-    // it names
-    if (targets.TaskIds.Count != 0)
+    // Kept for the handlers, which only run once the request is allowed, so that they do not read them again
+    AuthorizationState.SetResolvedSessions(context,
+                                           resolved.Sessions.Values);
+    if (resolved.ResultRows is not null)
     {
-      Decide(taskIds,
-             tasks.Count != taskIds.Count
-               ? "task not found"
-               : targets.SessionId is not null && tasks.Any(task => task.SessionId != targets.SessionId)
-                 ? "task of another session"
-                 : null,
-             tasks.Select(task => task.SessionId),
-             () => new TaskNotFoundException("Task not found"));
+      AuthorizationState.SetResolvedResults(context,
+                                            resolved.ResultRows);
     }
 
-    if (targets.ResultIds.Count != 0)
-    {
-      Decide(targets.ResultIds,
-             results.Count != resultIds.Count || sessions.Count == 0
-               ? "result not found"
-               : targets.SessionId is not null && results.Any(result => result.SessionId != targets.SessionId)
-                 ? "result of another session"
-                 : null,
-             results.Select(result => result.SessionId),
-             () => new ResultNotFoundException("Result not found"));
-      if (resultRows is not null)
-      {
-        AuthorizationState.SetResolvedResults(context,
-                                              resultRows);
-      }
-    }
-
-    var decidedSessionIds = sessions.Keys.ToList();
+    var decidedSessionIds = resolved.Sessions.Keys.ToList();
     Allow(service,
           method,
           caller,
@@ -720,6 +559,129 @@ public class AuthorizationEnforcer
                    .DistinctBy(grant => grant.Id),
           engine.Generation);
     return decidedSessionIds;
+  }
+
+  private IReadOnlyList<Decision> DecideOnSession(AuthenticatedCaller caller,
+                                                  MethodRule          rule,
+                                                  DecisionEngine      engine,
+                                                  SessionData         session)
+  {
+    var facts = SessionDataFields.Facts(session,
+                                        logger_);
+    return rule.Permissions.Select(permission => engine.DecideOnSession(caller.Caller,
+                                                                        permission,
+                                                                        facts))
+               .ToList();
+  }
+
+  /// <summary>
+  ///   Read what the storage holds about the ids named: the sessions named are read while the tasks and results are
+  ///   looked up, then the sessions of the tasks and results found
+  /// </summary>
+  /// <param name="named">The ids named</param>
+  /// <param name="keepResults">Whether the results are read whole, for the handlers that use them</param>
+  /// <param name="cancellationToken">Token used to cancel the reads</param>
+  /// <returns>What the storage holds</returns>
+  private async Task<ResolvedTargets> ResolveAsync(NamedIds          named,
+                                                   bool              keepResults,
+                                                   CancellationToken cancellationToken)
+  {
+    var namedSessions = ReadSessionsAsync(named.Sessions,
+                                          cancellationToken);
+    var tasks = LookUpTasksAsync(named.Tasks,
+                                 cancellationToken);
+    var results = LookUpResultsAsync(named.Results,
+                                     keepResults,
+                                     cancellationToken);
+    await Task.WhenAll(namedSessions,
+                       tasks,
+                       results)
+              .ConfigureAwait(false);
+
+    var sessions = (await namedSessions.ConfigureAwait(false)).ToDictionary(session => session.SessionId,
+                                                                            StringComparer.Ordinal);
+    var taskSessions = await tasks.ConfigureAwait(false);
+    var (resultSessions, resultRows) = await results.ConfigureAwait(false);
+
+    var otherSessionIds = taskSessions.Values.Concat(resultSessions.Values)
+                                      .Where(id => !sessions.ContainsKey(id))
+                                      .ToHashSet(StringComparer.Ordinal);
+    foreach (var session in await ReadSessionsAsync(otherSessionIds,
+                                                    cancellationToken)
+                              .ConfigureAwait(false))
+    {
+      sessions[session.SessionId] = session;
+    }
+
+    return new ResolvedTargets(sessions,
+                               taskSessions,
+                               resultSessions,
+                               resultRows);
+  }
+
+  private async Task<IReadOnlyList<SessionData>> ReadSessionsAsync(IReadOnlySet<string> ids,
+                                                                   CancellationToken    cancellationToken)
+    => ids.Count == 0
+         ? []
+         : await sessionTable_.FindSessionsAsync(session => ids.Contains(session.SessionId),
+                                                 session => session,
+                                                 cancellationToken)
+                              .ToListAsync(cancellationToken)
+                              .ConfigureAwait(false);
+
+  // The session of each task found, by task id
+  private async Task<IReadOnlyDictionary<string, string>> LookUpTasksAsync(IReadOnlySet<string> ids,
+                                                                           CancellationToken    cancellationToken)
+    => ids.Count == 0
+         ? new Dictionary<string, string>()
+         : await taskTable_.FindTasksAsync(task => ids.Contains(task.TaskId),
+                                           task => new
+                                                   {
+                                                     task.TaskId,
+                                                     task.SessionId,
+                                                   },
+                                           cancellationToken)
+                           .ToDictionaryAsync(task => task.TaskId,
+                                              task => task.SessionId,
+                                              StringComparer.Ordinal,
+                                              cancellationToken)
+                           .ConfigureAwait(false);
+
+  // The session of each result found, by result id, and the results whole when they are kept
+  private async Task<(IReadOnlyDictionary<string, string> Sessions, IReadOnlyList<Result>? Rows)> LookUpResultsAsync(IReadOnlySet<string> ids,
+                                                                                                                     bool                 keepResults,
+                                                                                                                     CancellationToken    cancellationToken)
+  {
+    if (ids.Count == 0)
+    {
+      return (new Dictionary<string, string>(), null);
+    }
+
+    Expression<Func<Result, bool>> named = result => ids.Contains(result.ResultId);
+    if (keepResults)
+    {
+      var rows = await resultTable_.GetResults(named,
+                                               result => result,
+                                               cancellationToken)
+                                   .ToListAsync(cancellationToken)
+                                   .ConfigureAwait(false);
+      return (rows.ToDictionary(result => result.ResultId,
+                                result => result.SessionId,
+                                StringComparer.Ordinal), rows);
+    }
+
+    return (await resultTable_.GetResults(named,
+                                          result => new
+                                                    {
+                                                      result.ResultId,
+                                                      result.SessionId,
+                                                    },
+                                          cancellationToken)
+                              .ToDictionaryAsync(result => result.ResultId,
+                                                 result => result.SessionId,
+                                                 StringComparer.Ordinal,
+                                                 cancellationToken)
+                              .ConfigureAwait(false), null);
   }
 
   private void Enforce(string              service,

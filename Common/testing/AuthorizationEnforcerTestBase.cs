@@ -1214,6 +1214,24 @@ public class AuthorizationEnforcerTestBase
     }
   }
 
+  [Test]
+  public void AnEmptyResultIdInADeclaredSessionIsAnsweredLikeAMissingResult()
+  {
+    if (RunTests)
+    {
+      Assert.ThrowsAsync<ResultNotFoundException>(() => Authorize(Alice,
+                                                                  nameof(GrpcResultsService),
+                                                                  nameof(GrpcResultsService.DownloadResultData),
+                                                                  new DownloadResultDataRequest
+                                                                  {
+                                                                    SessionId = aliceSession_,
+                                                                    ResultId  = "",
+                                                                  }));
+      Assert.That(audit_!.Messages.Any(message => message.Contains("Allow")),
+                  Is.False);
+    }
+  }
+
   // A call of Results.UploadResultData by Alice, as routed
   private async Task<TestServerCallContext> UploadContext()
   {
