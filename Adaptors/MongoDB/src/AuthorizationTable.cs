@@ -129,17 +129,19 @@ public class AuthorizationTable : IAuthorizationTable
     // Read first: a change written while the grants are read moves it once written, so that they are read again
     var generation = await GetGenerationAsync(cancellationToken)
                        .ConfigureAwait(false);
-    var sets = await sets_.Get()
-                          .Find(FilterDefinition<PermissionSetData>.Empty)
-                          .ToListAsync(cancellationToken)
-                          .ConfigureAwait(false);
-    var grants = await grants_.Get()
-                              .Find(FilterDefinition<GrantData>.Empty)
-                              .ToListAsync(cancellationToken)
-                              .ConfigureAwait(false);
+    // The sets and the grants are then read concurrently
+    var sets = sets_.Get()
+                    .Find(FilterDefinition<PermissionSetData>.Empty)
+                    .ToListAsync(cancellationToken);
+    var grants = grants_.Get()
+                        .Find(FilterDefinition<GrantData>.Empty)
+                        .ToListAsync(cancellationToken);
+    await Task.WhenAll(sets,
+                       grants)
+              .ConfigureAwait(false);
     return new AuthorizationSnapshot(generation,
-                                     sets,
-                                     grants);
+                                     await sets.ConfigureAwait(false),
+                                     await grants.ConfigureAwait(false));
   }
 
   /// <inheritdoc />

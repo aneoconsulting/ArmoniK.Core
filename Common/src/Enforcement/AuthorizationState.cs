@@ -42,12 +42,13 @@ public sealed record SessionAuthorship(string                Owner,
 /// </summary>
 public static class AuthorizationState
 {
-  private const string CallerKey     = "ArmoniK.Authorization.Caller";
-  private const string EngineKey     = "ArmoniK.Authorization.Engine";
-  private const string AuthorshipKey = "ArmoniK.Authorization.Authorship";
-  private const string FilterKey     = "ArmoniK.Authorization.Filter";
-  private const string ResultsKey    = "ArmoniK.Authorization.Results";
-  private const string SessionsKey   = "ArmoniK.Authorization.Sessions";
+  // Private object keys, which no other code can set in the state of the call
+  private static readonly object CallerKey     = new();
+  private static readonly object EngineKey     = new();
+  private static readonly object AuthorshipKey = new();
+  private static readonly object FilterKey     = new();
+  private static readonly object ResultsKey    = new();
+  private static readonly object SessionsKey   = new();
 
   internal static void Set(ServerCallContext   context,
                            AuthenticatedCaller caller,
