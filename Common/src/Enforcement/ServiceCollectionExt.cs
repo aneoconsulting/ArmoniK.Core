@@ -104,8 +104,8 @@ public static class ServiceCollectionExt
     // The binder takes any number, such as 4 or -1, as a value of the enumeration
     if ((options.Authentication & ~AllMethods) != 0)
     {
-      throw new InvalidOperationException($"{AuthenticationKey} '{configuration[AuthenticationKey]}' holds an unknown method: "          +
-                                          $"use {CallerAuthentication.None}, or one or more of {CallerAuthentication.Cert}, "            +
+      throw new InvalidOperationException($"{AuthenticationKey} '{configuration[AuthenticationKey]}' holds an unknown method: "            +
+                                          $"use {CallerAuthentication.None}, or one or more of {CallerAuthentication.Cert}, "              +
                                           $"{CallerAuthentication.Token} and {CallerAuthentication.Headers} separated by commas, such as " +
                                           $"{CallerAuthentication.Cert},{CallerAuthentication.Token}");
     }
