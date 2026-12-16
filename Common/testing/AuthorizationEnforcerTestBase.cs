@@ -191,14 +191,14 @@ public class AuthorizationEnforcerTestBase
   }
 
   /// <summary>Callers authenticate with the client certificates forwarded by the ingress</summary>
-  private static readonly AuthorizationOptions XfccOnly = new()
+  private static readonly AuthorizationOptions CertOnly = new()
                                                           {
                                                             Authentication = CallerAuthentication.Cert,
                                                           };
 
   private AuthorizationEnforcer Enforcer(ISessionTable sessionTable)
     => new(new FixedEngine(engine_!),
-           new CallerResolver(XfccOnly,
+           new CallerResolver(CertOnly,
                               new IdentityOptions()),
            new AuthorizationAudit(audit_!),
            sessionTable,
@@ -367,7 +367,7 @@ public class AuthorizationEnforcerTestBase
     if (RunTests)
     {
       var authenticated = Context(Alice);
-      var caller = await new CallerResolver(XfccOnly,
+      var caller = await new CallerResolver(CertOnly,
                                             new IdentityOptions()).ResolveAsync(authenticated.GetHttpContext())
                                                                   .ConfigureAwait(false);
 
@@ -576,7 +576,7 @@ public class AuthorizationEnforcerTestBase
     if (RunTests)
     {
       var enforcer = new AuthorizationEnforcer(new FailingEngine(),
-                                               new CallerResolver(XfccOnly,
+                                               new CallerResolver(CertOnly,
                                                                   new IdentityOptions()),
                                                new AuthorizationAudit(audit_!),
                                                SessionTable!,
@@ -862,8 +862,8 @@ public class AuthorizationEnforcerTestBase
                        ResultId  = "",
                      });
 
-      var invisibleSession = Assert.ThrowsAsync<ResultNotFoundException>(() => Download(otherSession_));
-      var missingSession   = Assert.ThrowsAsync<ResultNotFoundException>(() => Download("missing"));
+      var invisibleSession = Assert.ThrowsAsync<SessionNotFoundException>(() => Download(otherSession_));
+      var missingSession   = Assert.ThrowsAsync<SessionNotFoundException>(() => Download("missing"));
       Assert.That(invisibleSession!.Message,
                   Is.EqualTo(missingSession!.Message));
 
@@ -885,6 +885,86 @@ public class AuthorizationEnforcerTestBase
   }
 
   [Test]
+  public void TheSessionIsDecidedBeforeTheTasks()
+  {
+    if (RunTests)
+    {
+      Task<ServerCallContext> Output(string subject,
+                                     string session,
+                                     string task)
+        => Authorize(subject,
+                     nameof(GrpcSubmitterService),
+                     nameof(GrpcSubmitterService.TryGetTaskOutput),
+                     new TaskOutputRequest
+                     {
+                       Session = session,
+                       TaskId  = task,
+                     });
+
+      // A session the caller cannot see is absent, whatever the task
+      Assert.ThrowsAsync<SessionNotFoundException>(() => Output(Alice,
+                                                                otherSession_,
+                                                                "missing"));
+      // A session the caller sees without the permission is forbidden, before the task is looked at
+      Assert.That(Assert.ThrowsAsync<RpcException>(() => Output(Canceller,
+                                                                aliceSession_,
+                                                                "missing"))!.StatusCode,
+                  Is.EqualTo(StatusCode.PermissionDenied));
+      // In a session the caller may read, a missing task is absent
+      Assert.ThrowsAsync<TaskNotFoundException>(() => Output(Alice,
+                                                             aliceSession_,
+                                                             "missing"));
+    }
+  }
+
+  [Test]
+  public void ATaskIsDecidedOnItsSession()
+  {
+    if (RunTests)
+    {
+      Task<ServerCallContext> Cancel(string subject,
+                                     string task)
+        => Authorize(subject,
+                     nameof(GrpcTasksService),
+                     nameof(GrpcTasksService.CancelTasks),
+                     new CancelTasksRequest
+                     {
+                       TaskIds =
+                       {
+                         task,
+                       },
+                     });
+
+      // A task of a session the caller cannot see is answered as a missing one
+      var invisible = Assert.ThrowsAsync<TaskNotFoundException>(() => Cancel(Alice,
+                                                                             "t-other"));
+      var missing = Assert.ThrowsAsync<TaskNotFoundException>(() => Cancel(Alice,
+                                                                           "missing"));
+      Assert.That(invisible!.Message,
+                  Is.EqualTo(missing!.Message));
+      // A task of a session the caller sees without the permission is forbidden
+      Assert.That(Assert.ThrowsAsync<RpcException>(() => Cancel(Auditor,
+                                                                "t-alice"))!.StatusCode,
+                  Is.EqualTo(StatusCode.PermissionDenied));
+    }
+  }
+
+  [Test]
+  public void AListingOfTasksInAMissingSessionIsAnsweredAsAMissingSession()
+  {
+    if (RunTests)
+    {
+      Assert.ThrowsAsync<SessionNotFoundException>(() => Authorize(Alice,
+                                                                   nameof(GrpcTasksService),
+                                                                   nameof(GrpcTasksService.CountTasksByStatus),
+                                                                   new CountTasksByStatusRequest
+                                                                   {
+                                                                     Filters = TasksNaming((TaskSummaryEnumField.SessionId, "missing")),
+                                                                   }));
+    }
+  }
+
+  [Test]
   public async Task TheNamedSessionIsReadWhileTheTasksAreLookedUp()
   {
     if (RunTests)
@@ -902,17 +982,17 @@ public class AuthorizationEnforcerTestBase
                          context)
         .ConfigureAwait(false);
 
-      // The task lookup refuses the request: the session was read already
-      Assert.ThrowsAsync<TaskNotFoundException>(() => enforcer.AuthorizeAsync(nameof(GrpcSubmitterService),
-                                                                              nameof(GrpcSubmitterService.TryGetTaskOutput),
-                                                                              MethodAuthorization.Rules[(nameof(GrpcSubmitterService),
-                                                                                                         nameof(GrpcSubmitterService.TryGetTaskOutput))],
-                                                                              new TaskOutputRequest
-                                                                              {
-                                                                                Session = aliceSession_,
-                                                                                TaskId  = "missing",
-                                                                              },
-                                                                              context));
+      // The session, read once while the task is looked up, refuses the request before the task: it is absent
+      Assert.ThrowsAsync<SessionNotFoundException>(() => enforcer.AuthorizeAsync(nameof(GrpcSubmitterService),
+                                                                                 nameof(GrpcSubmitterService.TryGetTaskOutput),
+                                                                                 MethodAuthorization.Rules[(nameof(GrpcSubmitterService),
+                                                                                                            nameof(GrpcSubmitterService.TryGetTaskOutput))],
+                                                                                 new TaskOutputRequest
+                                                                                 {
+                                                                                   Session = aliceSession_,
+                                                                                   TaskId  = "missing",
+                                                                                 },
+                                                                                 context));
       sessionTable.Verify(table => table.FindSessionsAsync(It.IsAny<Expression<Func<SessionData, bool>>>(),
                                                            It.IsAny<Expression<Func<SessionData, SessionData>>>(),
                                                            It.IsAny<CancellationToken>()),
@@ -921,7 +1001,7 @@ public class AuthorizationEnforcerTestBase
   }
 
   [Test]
-  public async Task ARefusalOfTheLookupsWaitsForTheSessionReadAndComesOutAsItIs()
+  public async Task AFailedSessionReadIsWaitedForAndAnsweredUnavailable()
   {
     if (RunTests)
     {
@@ -951,18 +1031,18 @@ public class AuthorizationEnforcerTestBase
                          context)
         .ConfigureAwait(false);
 
-      // The task lookup refuses the request while the session read is still running, then fails
-      Assert.ThrowsAsync<TaskNotFoundException>(() => enforcer.AuthorizeAsync(nameof(GrpcSubmitterService),
-                                                                              nameof(GrpcSubmitterService.TryGetTaskOutput),
-                                                                              MethodAuthorization.Rules[(nameof(GrpcSubmitterService),
-                                                                                                         nameof(GrpcSubmitterService.TryGetTaskOutput))],
-                                                                              new TaskOutputRequest
-                                                                              {
-                                                                                Session = aliceSession_,
-                                                                                TaskId  = "missing",
-                                                                              },
-                                                                              context));
-      // The refusal came out once the read had ended, nothing being left running
+      // The task is missing, but the session it is named next to is decided first: its read fails
+      Assert.ThrowsAsync<AuthorizationUnavailableException>(() => enforcer.AuthorizeAsync(nameof(GrpcSubmitterService),
+                                                                                          nameof(GrpcSubmitterService.TryGetTaskOutput),
+                                                                                          MethodAuthorization.Rules[(nameof(GrpcSubmitterService),
+                                                                                                                     nameof(GrpcSubmitterService.TryGetTaskOutput))],
+                                                                                          new TaskOutputRequest
+                                                                                          {
+                                                                                            Session = aliceSession_,
+                                                                                            TaskId  = "missing",
+                                                                                          },
+                                                                                          context));
+      // The answer came out once the read had ended, nothing being left running
       Assert.That(readEnded,
                   Is.True);
     }
@@ -1277,25 +1357,25 @@ public class AuthorizationEnforcerTestBase
                    };
 
       // A handler reading on after the refusal of the first message gets the refusal again, never the next messages
-      Assert.ThrowsAsync<ResultNotFoundException>(() => new AuthorizationInterceptor(enforcer_!)
-                                                    .ClientStreamingServerHandler(new TestHelperAsyncStreamReader<UploadResultDataRequest>([upload, upload]),
-                                                                                  context,
-                                                                                  async (stream,
-                                                                                         _) =>
-                                                                                  {
-                                                                                    try
-                                                                                    {
-                                                                                      await stream.MoveNext(CancellationToken.None)
-                                                                                                  .ConfigureAwait(false);
-                                                                                    }
-                                                                                    catch (ResultNotFoundException)
-                                                                                    {
-                                                                                    }
+      Assert.ThrowsAsync<SessionNotFoundException>(() => new AuthorizationInterceptor(enforcer_!)
+                                                     .ClientStreamingServerHandler(new TestHelperAsyncStreamReader<UploadResultDataRequest>([upload, upload]),
+                                                                                   context,
+                                                                                   async (stream,
+                                                                                          _) =>
+                                                                                   {
+                                                                                     try
+                                                                                     {
+                                                                                       await stream.MoveNext(CancellationToken.None)
+                                                                                                   .ConfigureAwait(false);
+                                                                                     }
+                                                                                     catch (SessionNotFoundException)
+                                                                                     {
+                                                                                     }
 
-                                                                                    await stream.MoveNext(CancellationToken.None)
-                                                                                                .ConfigureAwait(false);
-                                                                                    return new UploadResultDataResponse();
-                                                                                  }));
+                                                                                     await stream.MoveNext(CancellationToken.None)
+                                                                                                 .ConfigureAwait(false);
+                                                                                     return new UploadResultDataResponse();
+                                                                                   }));
     }
   }
 
@@ -1428,7 +1508,7 @@ public class AuthorizationEnforcerTestBase
       Assert.That(rejected,
                   Is.Empty);
       var enforcer = new AuthorizationEnforcer(new FixedEngine(engine),
-                                               new CallerResolver(XfccOnly,
+                                               new CallerResolver(CertOnly,
                                                                   new IdentityOptions()),
                                                new AuthorizationAudit(audit_!),
                                                SessionTable!,
