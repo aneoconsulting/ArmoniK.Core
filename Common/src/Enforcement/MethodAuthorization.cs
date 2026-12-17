@@ -97,15 +97,39 @@ public enum ListingTarget
 /// <param name="TaskIds">Tasks the request acts on</param>
 /// <param name="ResultIds">Results the request names, which must belong to <paramref name="SessionId" /> when it is set</param>
 /// <param name="Partition">Partition the request acts on</param>
+/// <remarks>The ids are kept without duplicates.</remarks>
 public sealed record RequestTargets(string?                     SessionId,
                                     IReadOnlyCollection<string> TaskIds,
                                     IReadOnlyCollection<string> ResultIds,
                                     string?                     Partition = null)
 {
+  private readonly IReadOnlyCollection<string> listedSessionIds_ = [];
+
+  /// <summary>Tasks the request acts on</summary>
+  public IReadOnlyCollection<string> TaskIds { get; } = TaskIds.ToHashSet(StringComparer.Ordinal);
+
+  /// <summary>Results the request names, which must belong to <see cref="SessionId" /> when it is set</summary>
+  public IReadOnlyCollection<string> ResultIds { get; } = ResultIds.ToHashSet(StringComparer.Ordinal);
+
   /// <summary>
   ///   Sessions a listing names, each decided on, none constraining the tasks and results named next to them
   /// </summary>
-  public IReadOnlyCollection<string> ListedSessionIds { get; init; } = [];
+  public IReadOnlyCollection<string> ListedSessionIds
+  {
+    get => listedSessionIds_;
+    init => listedSessionIds_ = value.ToHashSet(StringComparer.Ordinal);
+  }
+
+  /// <summary>Every session named: those listed and the declared one</summary>
+  public IReadOnlyCollection<string> SessionIds
+    => SessionId is null
+         ? ListedSessionIds
+         : ListedSessionIds.Append(SessionId)
+                           .ToHashSet(StringComparer.Ordinal);
+
+  /// <summary>Whether the request names nothing</summary>
+  public bool NamesNothing
+    => SessionId is null && ListedSessionIds.Count == 0 && TaskIds.Count == 0 && ResultIds.Count == 0;
 
   /// <summary>A request naming one session</summary>
   public static RequestTargets OfSession(string sessionId)

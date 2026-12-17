@@ -560,8 +560,10 @@ public class AuthorizationEnforcerTestBase
                                                                                     otherSession_));
       var missing = Assert.ThrowsAsync<SessionNotFoundException>(() => GetSession(Alice,
                                                                                   "missing"));
+      // The message names the session, and says nothing else
       Assert.That(invisible!.Message,
-                  Is.EqualTo(missing!.Message));
+                  Is.EqualTo(missing!.Message.Replace("missing",
+                                                      otherSession_)));
       Assert.ThrowsAsync<SessionNotFoundException>(() => GetSession(Stranger,
                                                                     aliceSession_));
       await GetSession(Admin,
@@ -865,7 +867,8 @@ public class AuthorizationEnforcerTestBase
       var invisibleSession = Assert.ThrowsAsync<SessionNotFoundException>(() => Download(otherSession_));
       var missingSession   = Assert.ThrowsAsync<SessionNotFoundException>(() => Download("missing"));
       Assert.That(invisibleSession!.Message,
-                  Is.EqualTo(missingSession!.Message));
+                  Is.EqualTo(missingSession!.Message.Replace("missing",
+                                                             otherSession_)));
 
       Task<ServerCallContext> Output(string task)
         => Authorize(Alice,
@@ -880,7 +883,8 @@ public class AuthorizationEnforcerTestBase
       var otherTask   = Assert.ThrowsAsync<TaskNotFoundException>(() => Output("t-other"));
       var missingTask = Assert.ThrowsAsync<TaskNotFoundException>(() => Output("missing"));
       Assert.That(otherTask!.Message,
-                  Is.EqualTo(missingTask!.Message));
+                  Is.EqualTo(missingTask!.Message.Replace("missing",
+                                                          "t-other")));
     }
   }
 
@@ -941,11 +945,47 @@ public class AuthorizationEnforcerTestBase
       var missing = Assert.ThrowsAsync<TaskNotFoundException>(() => Cancel(Alice,
                                                                            "missing"));
       Assert.That(invisible!.Message,
-                  Is.EqualTo(missing!.Message));
+                  Is.EqualTo(missing!.Message.Replace("missing",
+                                                      "t-other")));
       // A task of a session the caller sees without the permission is forbidden
       Assert.That(Assert.ThrowsAsync<RpcException>(() => Cancel(Auditor,
                                                                 "t-alice"))!.StatusCode,
                   Is.EqualTo(StatusCode.PermissionDenied));
+    }
+  }
+
+  [Test]
+  public void TheRefusalNamesTheFirstTenIdsRefused()
+  {
+    if (RunTests)
+    {
+      Task<ServerCallContext> Cancel(string              subject,
+                                     IEnumerable<string> tasks)
+        => Authorize(subject,
+                     nameof(GrpcTasksService),
+                     nameof(GrpcTasksService.CancelTasks),
+                     new CancelTasksRequest
+                     {
+                       TaskIds =
+                       {
+                         tasks,
+                       },
+                     });
+
+      var missing = Enumerable.Range(0,
+                                     12)
+                              .Select(i => $"missing-{i:D2}")
+                              .ToList();
+      Assert.That(Assert.ThrowsAsync<TaskNotFoundException>(() => Cancel(Alice,
+                                                                         missing.Prepend("t-alice")))!.Message,
+                  Is.EqualTo($"Tasks not found: {string.Join(", ", missing.Take(10))} and 2 more"));
+
+      var forbidden = Assert.ThrowsAsync<RpcException>(() => Cancel(Auditor,
+                                                                    ["t-alice"]));
+      Assert.That(forbidden!.StatusCode,
+                  Is.EqualTo(StatusCode.PermissionDenied));
+      Assert.That(forbidden.Status.Detail,
+                  Is.EqualTo("Not authorized on tasks: t-alice"));
     }
   }
 
@@ -1702,7 +1742,8 @@ public class AuthorizationEnforcerTestBase
       var missing = Assert.ThrowsAsync<SessionNotFoundException>(() => ListedResults(Alice,
                                                                                      ResultsNaming((ResultRawEnumField.SessionId, "missing"))));
       Assert.That(invisible!.Message,
-                  Is.EqualTo(missing!.Message));
+                  Is.EqualTo(missing!.Message.Replace("missing",
+                                                      otherSession_)));
       Assert.ThrowsAsync<SessionNotFoundException>(() => ListedResults(Alice,
                                                                        ResultsNaming((ResultRawEnumField.SessionId, aliceSession_),
                                                                                      (ResultRawEnumField.SessionId, otherSession_))));

@@ -39,6 +39,9 @@ namespace ArmoniK.Core.Common.Enforcement;
 /// </summary>
 public class AuthorizationEnforcer
 {
+  // Ids given in the message refusing a request, the others being counted
+  private const int MaxIdsDescribed = 10;
+
   /// <summary>
   ///   Key of <see cref="HttpContext.Items" /> where the caller authenticated by <see cref="AuthenticateAsync" /> is kept
   ///   for
@@ -483,7 +486,8 @@ public class AuthorizationEnforcer
 
   /// <summary>
   ///   Decide a request on the sessions it names, or those of the tasks and results it names, throwing when it is not
-  ///   allowed
+  ///   allowed: the sessions named are checked first, then the tasks, then the results. What the caller cannot see is
+  ///   answered as absent, as what does not exist, and what it sees without the permission as forbidden.
   /// </summary>
   /// <returns>The sessions decided on, none for a request naming nothing</returns>
   private async Task<IReadOnlyCollection<string>> DecideOnSessionsAsync(string              service,
@@ -494,11 +498,9 @@ public class AuthorizationEnforcer
                                                                         RequestTargets      targets,
                                                                         ServerCallContext   context)
   {
-    var named = NamedIds.Of(targets);
-
     // A request naming nothing acts on nothing and reveals nothing, as an empty list of tasks to cancel: allowed,
     // answered by the handler as without authorization. An empty id still names something, refused as absent.
-    if (named.IsEmpty)
+    if (targets.NamesNothing)
     {
       Allow(service,
             method,
@@ -510,34 +512,57 @@ public class AuthorizationEnforcer
       return [];
     }
 
-    var resolved = await ResolveAsync(named,
+    var resolved = await ResolveAsync(targets,
                                       rule.KeepsResults,
                                       context.CancellationToken)
                      .ConfigureAwait(false);
 
-    IReadOnlyDictionary<string, IReadOnlyList<Decision>> decisions = resolved.Sessions.Values.ToDictionary(session => session.SessionId,
-                                                                                                           session => DecideOnSession(caller,
-                                                                                                                                      rule,
-                                                                                                                                      engine,
-                                                                                                                                      session),
-                                                                                                           StringComparer.Ordinal);
-
-    if (TargetDecision.FirstRefusal(targets,
-                                    named,
-                                    resolved,
-                                    decisions) is
-        {
-        } refusal)
+    var decisions = new Dictionary<string, Decision>(StringComparer.Ordinal);
+    foreach (var session in resolved.Sessions.Values)
     {
-      Refuse(service,
-             method,
-             caller,
-             rule,
-             refusal.Targets,
-             refusal.Reason,
-             refusal.Outcome);
-      throw refusal.ToException();
+      var facts = SessionDataFields.Facts(session,
+                                          logger_);
+      var perPermission = rule.Permissions.Select(permission => engine.DecideOnSession(caller.Caller,
+                                                                                       permission,
+                                                                                       facts))
+                              .ToList();
+      // Not found comes before forbidden, so that a session the caller cannot see is not revealed by another permission
+      decisions[session.SessionId] = perPermission.FirstOrDefault(decision => decision.Outcome == DecisionOutcome.NotFound) ??
+                                     perPermission.FirstOrDefault(decision => !decision.IsAllowed) ??
+                                     Decision.Allow(perPermission.SelectMany(decision => decision.AllowingGrants)
+                                                                 .ToList());
     }
+
+    var request = new AuditedRequest(service,
+                                     method,
+                                     caller,
+                                     rule,
+                                     engine.Generation);
+    // Tasks and results named next to a declared session must belong to it; those of a listing, which declares none,
+    // are not confined by the sessions it names
+    Check(request,
+          "session",
+          targets.SessionIds,
+          resolved.Sessions.Keys.ToDictionary(id => id,
+                                              id => id,
+                                              StringComparer.Ordinal),
+          null,
+          decisions,
+          ids => new SessionNotFoundException($"Sessions not found: {ids}"));
+    Check(request,
+          "task",
+          targets.TaskIds,
+          resolved.TaskSessions,
+          targets.SessionId,
+          decisions,
+          ids => new TaskNotFoundException($"Tasks not found: {ids}"));
+    Check(request,
+          "result",
+          targets.ResultIds,
+          resolved.ResultSessions,
+          targets.SessionId,
+          decisions,
+          ids => new ResultNotFoundException($"Results not found: {ids}"));
 
     // Kept for the handlers, which only run once the request is allowed, so that they do not read them again
     AuthorizationState.SetResolvedSessions(context,
@@ -554,43 +579,106 @@ public class AuthorizationEnforcer
           caller,
           rule,
           decidedSessionIds,
-          decisions.Values.SelectMany(sessionDecisions => sessionDecisions)
-                   .SelectMany(decision => decision.AllowingGrants)
+          decisions.Values.SelectMany(decision => decision.AllowingGrants)
                    .DistinctBy(grant => grant.Id),
           engine.Generation);
     return decidedSessionIds;
   }
 
-  private IReadOnlyList<Decision> DecideOnSession(AuthenticatedCaller caller,
-                                                  MethodRule          rule,
-                                                  DecisionEngine      engine,
-                                                  SessionData         session)
+  /// <summary>
+  ///   Check the ids of one kind named by a request, auditing and throwing when one is refused: absent before forbidden
+  /// </summary>
+  /// <param name="request">The request audited</param>
+  /// <param name="kind">What the ids are, as named in the audit and the messages</param>
+  /// <param name="ids">The ids named</param>
+  /// <param name="sessionOf">The session of each id found</param>
+  /// <param name="declaredSessionId">The session the ids must belong to, null when they are not confined to one</param>
+  /// <param name="decisions">The decision on each session read</param>
+  /// <param name="notFound">The exception answering the absent ids, given their description</param>
+  private void Check(AuditedRequest                        request,
+                     string                                kind,
+                     IReadOnlyCollection<string>           ids,
+                     IReadOnlyDictionary<string, string>   sessionOf,
+                     string?                               declaredSessionId,
+                     IReadOnlyDictionary<string, Decision> decisions,
+                     Func<string, Exception>               notFound)
   {
-    var facts = SessionDataFields.Facts(session,
-                                        logger_);
-    return rule.Permissions.Select(permission => engine.DecideOnSession(caller.Caller,
-                                                                        permission,
-                                                                        facts))
-               .ToList();
+    var refused = ids.Select(id => (Id: id, Verdict: Verdict(id)))
+                     .Where(refusal => refusal.Verdict.Outcome != DecisionOutcome.Allow)
+                     .ToList();
+    if (refused.Count == 0)
+    {
+      return;
+    }
+
+    var absent = refused.Where(refusal => refusal.Verdict.Outcome == DecisionOutcome.NotFound)
+                        .ToList();
+    var shown = absent.Count != 0
+                  ? absent
+                  : refused;
+    Refuse(request.Service,
+           request.Method,
+           request.Caller,
+           request.Rule,
+           shown.Select(refusal => refusal.Id),
+           shown[0].Verdict.Reason,
+           shown[0].Verdict.Outcome,
+           request.Generation);
+
+    var described = Describe(shown.Select(refusal => refusal.Id)
+                                  .ToList());
+    throw absent.Count != 0
+            ? notFound(described)
+            : new RpcException(new Status(StatusCode.PermissionDenied,
+                                          $"Not authorized on {kind}s: {described}"));
+
+    (DecisionOutcome Outcome, string Reason) Verdict(string id)
+    {
+      if (!sessionOf.TryGetValue(id,
+                                 out var sessionId))
+      {
+        return (DecisionOutcome.NotFound, $"{kind} not found");
+      }
+
+      if (declaredSessionId is not null && sessionId != declaredSessionId)
+      {
+        return (DecisionOutcome.NotFound, $"{kind} of another session");
+      }
+
+      if (!decisions.TryGetValue(sessionId,
+                                 out var decision))
+      {
+        return (DecisionOutcome.NotFound, "session not found");
+      }
+
+      return (decision.Outcome, decision.Reason.ToString());
+    }
   }
+
+  // The first ids, enough to find them without making the message as long as the request
+  private static string Describe(IReadOnlyList<string> ids)
+    => ids.Count <= MaxIdsDescribed
+         ? string.Join(", ",
+                       ids)
+         : $"{string.Join(", ", ids.Take(MaxIdsDescribed))} and {ids.Count - MaxIdsDescribed} more";
 
   /// <summary>
   ///   Read what the storage holds about the ids named: the sessions named are read while the tasks and results are
   ///   looked up, then the sessions of the tasks and results found
   /// </summary>
-  /// <param name="named">The ids named</param>
+  /// <param name="targets">What the request names</param>
   /// <param name="keepResults">Whether the results are read whole, for the handlers that use them</param>
   /// <param name="cancellationToken">Token used to cancel the reads</param>
   /// <returns>What the storage holds</returns>
-  private async Task<ResolvedTargets> ResolveAsync(NamedIds          named,
+  private async Task<ResolvedTargets> ResolveAsync(RequestTargets    targets,
                                                    bool              keepResults,
                                                    CancellationToken cancellationToken)
   {
-    var namedSessions = ReadSessionsAsync(named.Sessions,
+    var namedSessions = ReadSessionsAsync(targets.SessionIds,
                                           cancellationToken);
-    var tasks = LookUpTasksAsync(named.Tasks,
+    var tasks = LookUpTasksAsync(targets.TaskIds,
                                  cancellationToken);
-    var results = LookUpResultsAsync(named.Results,
+    var results = LookUpResultsAsync(targets.ResultIds,
                                      keepResults,
                                      cancellationToken);
     await Task.WhenAll(namedSessions,
@@ -619,8 +707,8 @@ public class AuthorizationEnforcer
                                resultRows);
   }
 
-  private async Task<IReadOnlyList<SessionData>> ReadSessionsAsync(IReadOnlySet<string> ids,
-                                                                   CancellationToken    cancellationToken)
+  private async Task<IReadOnlyList<SessionData>> ReadSessionsAsync(IReadOnlyCollection<string> ids,
+                                                                   CancellationToken           cancellationToken)
     => ids.Count == 0
          ? []
          : await sessionTable_.FindSessionsAsync(session => ids.Contains(session.SessionId),
@@ -630,8 +718,8 @@ public class AuthorizationEnforcer
                               .ConfigureAwait(false);
 
   // The session of each task found, by task id
-  private async Task<IReadOnlyDictionary<string, string>> LookUpTasksAsync(IReadOnlySet<string> ids,
-                                                                           CancellationToken    cancellationToken)
+  private async Task<IReadOnlyDictionary<string, string>> LookUpTasksAsync(IReadOnlyCollection<string> ids,
+                                                                           CancellationToken           cancellationToken)
     => ids.Count == 0
          ? new Dictionary<string, string>()
          : await taskTable_.FindTasksAsync(task => ids.Contains(task.TaskId),
@@ -648,9 +736,9 @@ public class AuthorizationEnforcer
                            .ConfigureAwait(false);
 
   // The session of each result found, by result id, and the results whole when they are kept
-  private async Task<(IReadOnlyDictionary<string, string> Sessions, IReadOnlyList<Result>? Rows)> LookUpResultsAsync(IReadOnlySet<string> ids,
-                                                                                                                     bool                 keepResults,
-                                                                                                                     CancellationToken    cancellationToken)
+  private async Task<(IReadOnlyDictionary<string, string> Sessions, IReadOnlyList<Result>? Rows)> LookUpResultsAsync(IReadOnlyCollection<string> ids,
+                                                                                                                     bool                        keepResults,
+                                                                                                                     CancellationToken           cancellationToken)
   {
     if (ids.Count == 0)
     {
@@ -770,4 +858,25 @@ public class AuthorizationEnforcer
                      [],
                      reason,
                      generation);
+
+  /// <summary>
+  ///   A request as audited
+  /// </summary>
+  private sealed record AuditedRequest(string              Service,
+                                       string              Method,
+                                       AuthenticatedCaller Caller,
+                                       MethodRule          Rule,
+                                       long                Generation);
+
+  /// <summary>
+  ///   What the storage holds about the ids a request names
+  /// </summary>
+  /// <param name="Sessions">The sessions found, named or holding a task or result found, by id</param>
+  /// <param name="TaskSessions">The session of each task found, by task id</param>
+  /// <param name="ResultSessions">The session of each result found, by result id</param>
+  /// <param name="ResultRows">The results found, read whole for the handlers that use them; null otherwise</param>
+  private sealed record ResolvedTargets(IReadOnlyDictionary<string, SessionData> Sessions,
+                                        IReadOnlyDictionary<string, string>      TaskSessions,
+                                        IReadOnlyDictionary<string, string>      ResultSessions,
+                                        IReadOnlyList<Result>?                   ResultRows);
 }
