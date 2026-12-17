@@ -71,11 +71,10 @@ public static class SessionPredicate
   {
     var parameter = Expression.Parameter(typeof(TSession),
                                          "session");
-    var body = condition.Terms.Select(term => TermBody(term,
-                                                       fields,
-                                                       parameter,
-                                                       caller.Value,
-                                                       grantPrincipal.Value))
+    var body = condition.Terms.Select(term => term.SessionExpression(fields,
+                                                                     parameter,
+                                                                     caller.Value,
+                                                                     grantPrincipal.Value))
                         .Aggregate(Expression.AndAlso);
 
     return Expression.Lambda<Func<TSession, bool>>(body,
@@ -102,42 +101,23 @@ public static class SessionPredicate
                                                    parameter);
   }
 
-  private static Expression TermBody<TSession>(Term                    term,
-                                               SessionFields<TSession> fields,
-                                               ParameterExpression     parameter,
-                                               string                  caller,
-                                               string                  grantPrincipal)
-    => term switch
-       {
-         OwnerIsCaller => Expression.Equal(Select(fields.Owner,
-                                                  parameter),
-                                           Expression.Constant(caller,
-                                                               typeof(string))),
-         LiteralInCreatedUnder literal => Contains(fields.CreatedUnder,
-                                                   parameter,
-                                                   literal.Principal.Value),
-         GrantPrincipalInCreatedUnder => Contains(fields.CreatedUnder,
-                                                  parameter,
-                                                  grantPrincipal),
-         CallerInSharedWith => Contains(fields.SharedWith,
-                                        parameter,
-                                        caller),
-         CallerInDelegatedTo => Contains(fields.DelegatedTo,
-                                         parameter,
-                                         caller),
-         GrantPrincipalInSharedWith => Contains(fields.SharedWith,
-                                                parameter,
-                                                grantPrincipal),
-         GrantPrincipalInDelegatedTo => Contains(fields.DelegatedTo,
-                                                 parameter,
-                                                 grantPrincipal),
-         PartitionIs => Expression.Constant(false),
-         _           => throw new ArgumentOutOfRangeException(nameof(term)),
-       };
+  /// <summary>
+  ///   Compare the field selected by <paramref name="selector" /> with <paramref name="value" />
+  /// </summary>
+  internal static BinaryExpression Equal<TSession>(Expression<Func<TSession, string?>> selector,
+                                                   ParameterExpression                 parameter,
+                                                   string                              value)
+    => Expression.Equal(Select(selector,
+                               parameter),
+                        Expression.Constant(value,
+                                            typeof(string)));
 
-  private static MethodCallExpression Contains<TSession>(Expression<Func<TSession, IEnumerable<string>>> selector,
-                                                         ParameterExpression                             parameter,
-                                                         string                                          value)
+  /// <summary>
+  ///   Test whether the principals selected by <paramref name="selector" /> contain <paramref name="value" />
+  /// </summary>
+  internal static MethodCallExpression Contains<TSession>(Expression<Func<TSession, IEnumerable<string>>> selector,
+                                                          ParameterExpression                             parameter,
+                                                          string                                          value)
     => Expression.Call(EnumerableContains,
                        Select(selector,
                               parameter),

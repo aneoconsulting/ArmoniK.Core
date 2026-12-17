@@ -18,6 +18,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 
 namespace ArmoniK.Core.Authorization;
 
@@ -75,6 +76,21 @@ public abstract record Term
   /// <returns>The canonical text of the term</returns>
   public abstract string Render(bool withLiterals);
 
+  /// <summary>
+  ///   Build the expression over a stored session that holds when the term holds on it, for
+  ///   <see cref="SessionPredicate" />
+  /// </summary>
+  /// <param name="fields">Where the session fields live</param>
+  /// <param name="session">The parameter standing for the stored session</param>
+  /// <param name="caller">Value of the principal of the caller</param>
+  /// <param name="grantPrincipal">Value of the principal of the grant being evaluated</param>
+  /// <typeparam name="TSession">The stored session type</typeparam>
+  /// <returns>The boolean expression</returns>
+  internal abstract Expression SessionExpression<TSession>(SessionFields<TSession> fields,
+                                                           ParameterExpression     session,
+                                                           string                  caller,
+                                                           string                  grantPrincipal);
+
   /// <inheritdoc />
   public sealed override string ToString()
     => Render(true);
@@ -104,6 +120,15 @@ public sealed record OwnerIsCaller : Term
   /// <inheritdoc />
   public override string Render(bool withLiterals)
     => "session.owner == request.caller";
+
+  /// <inheritdoc />
+  internal override Expression SessionExpression<TSession>(SessionFields<TSession> fields,
+                                                           ParameterExpression     session,
+                                                           string                  caller,
+                                                           string                  grantPrincipal)
+    => SessionPredicate.Equal(fields.Owner,
+                              session,
+                              caller);
 }
 
 /// <summary>
@@ -125,6 +150,15 @@ public sealed record LiteralInCreatedUnder(Principal Principal) : Term
   /// <inheritdoc />
   public override string Render(bool withLiterals)
     => $"{Quote(Principal.Value, withLiterals)} in session.createdUnder";
+
+  /// <inheritdoc />
+  internal override Expression SessionExpression<TSession>(SessionFields<TSession> fields,
+                                                           ParameterExpression     session,
+                                                           string                  caller,
+                                                           string                  grantPrincipal)
+    => SessionPredicate.Contains(fields.CreatedUnder,
+                                 session,
+                                 Principal.Value);
 }
 
 /// <summary>
@@ -145,6 +179,15 @@ public sealed record GrantPrincipalInCreatedUnder : Term
   /// <inheritdoc />
   public override string Render(bool withLiterals)
     => "grant.principal in session.createdUnder";
+
+  /// <inheritdoc />
+  internal override Expression SessionExpression<TSession>(SessionFields<TSession> fields,
+                                                           ParameterExpression     session,
+                                                           string                  caller,
+                                                           string                  grantPrincipal)
+    => SessionPredicate.Contains(fields.CreatedUnder,
+                                 session,
+                                 grantPrincipal);
 }
 
 /// <summary>
@@ -165,6 +208,15 @@ public sealed record CallerInSharedWith : Term
   /// <inheritdoc />
   public override string Render(bool withLiterals)
     => "request.caller in session.sharedWith";
+
+  /// <inheritdoc />
+  internal override Expression SessionExpression<TSession>(SessionFields<TSession> fields,
+                                                           ParameterExpression     session,
+                                                           string                  caller,
+                                                           string                  grantPrincipal)
+    => SessionPredicate.Contains(fields.SharedWith,
+                                 session,
+                                 caller);
 }
 
 /// <summary>
@@ -185,6 +237,15 @@ public sealed record CallerInDelegatedTo : Term
   /// <inheritdoc />
   public override string Render(bool withLiterals)
     => "request.caller in session.delegatedTo";
+
+  /// <inheritdoc />
+  internal override Expression SessionExpression<TSession>(SessionFields<TSession> fields,
+                                                           ParameterExpression     session,
+                                                           string                  caller,
+                                                           string                  grantPrincipal)
+    => SessionPredicate.Contains(fields.DelegatedTo,
+                                 session,
+                                 caller);
 }
 
 /// <summary>
@@ -205,6 +266,15 @@ public sealed record GrantPrincipalInSharedWith : Term
   /// <inheritdoc />
   public override string Render(bool withLiterals)
     => "grant.principal in session.sharedWith";
+
+  /// <inheritdoc />
+  internal override Expression SessionExpression<TSession>(SessionFields<TSession> fields,
+                                                           ParameterExpression     session,
+                                                           string                  caller,
+                                                           string                  grantPrincipal)
+    => SessionPredicate.Contains(fields.SharedWith,
+                                 session,
+                                 grantPrincipal);
 }
 
 /// <summary>
@@ -225,6 +295,15 @@ public sealed record GrantPrincipalInDelegatedTo : Term
   /// <inheritdoc />
   public override string Render(bool withLiterals)
     => "grant.principal in session.delegatedTo";
+
+  /// <inheritdoc />
+  internal override Expression SessionExpression<TSession>(SessionFields<TSession> fields,
+                                                           ParameterExpression     session,
+                                                           string                  caller,
+                                                           string                  grantPrincipal)
+    => SessionPredicate.Contains(fields.DelegatedTo,
+                                 session,
+                                 grantPrincipal);
 }
 
 /// <summary>
@@ -248,6 +327,14 @@ public sealed record PartitionIs(string Partition) : Term
   /// <inheritdoc />
   public override string Render(bool withLiterals)
     => $"request.partition == {Quote(Partition, withLiterals)}";
+
+  /// <inheritdoc />
+  /// <remarks>The partition of the request is not stored with the session: the term holds on no session.</remarks>
+  internal override Expression SessionExpression<TSession>(SessionFields<TSession> fields,
+                                                           ParameterExpression     session,
+                                                           string                  caller,
+                                                           string                  grantPrincipal)
+    => Expression.Constant(false);
 }
 
 /// <summary>
