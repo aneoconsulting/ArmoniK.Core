@@ -597,7 +597,7 @@ public class AuthorizationEnforcer
   /// <param name="notFound">The exception answering the absent ids, given their description</param>
   private void Check(AuditedRequest                        request,
                      string                                kind,
-                     IReadOnlyCollection<string>           ids,
+                     IReadOnlySet<string>                  ids,
                      IReadOnlyDictionary<string, string>   sessionOf,
                      string?                               declaredSessionId,
                      IReadOnlyDictionary<string, Decision> decisions,
@@ -616,9 +616,7 @@ public class AuthorizationEnforcer
     var shown = absent.Count != 0
                   ? absent
                   : refused;
-    // An id named twice is given once
     var shownIds = shown.Select(refusal => refusal.Id)
-                        .Distinct(StringComparer.Ordinal)
                         .ToList();
     Refuse(request.Service,
            request.Method,
@@ -710,8 +708,8 @@ public class AuthorizationEnforcer
                                resultRows);
   }
 
-  private async Task<IReadOnlyList<SessionData>> ReadSessionsAsync(IReadOnlyCollection<string> ids,
-                                                                   CancellationToken           cancellationToken)
+  private async Task<IReadOnlyList<SessionData>> ReadSessionsAsync(IReadOnlySet<string> ids,
+                                                                   CancellationToken    cancellationToken)
     => ids.Count == 0
          ? []
          : await sessionTable_.FindSessionsAsync(session => ids.Contains(session.SessionId),
@@ -721,8 +719,8 @@ public class AuthorizationEnforcer
                               .ConfigureAwait(false);
 
   // The session of each task found, by task id
-  private async Task<IReadOnlyDictionary<string, string>> LookUpTasksAsync(IReadOnlyCollection<string> ids,
-                                                                           CancellationToken           cancellationToken)
+  private async Task<IReadOnlyDictionary<string, string>> LookUpTasksAsync(IReadOnlySet<string> ids,
+                                                                           CancellationToken    cancellationToken)
     => ids.Count == 0
          ? new Dictionary<string, string>()
          : await taskTable_.FindTasksAsync(task => ids.Contains(task.TaskId),
@@ -739,9 +737,9 @@ public class AuthorizationEnforcer
                            .ConfigureAwait(false);
 
   // The session of each result found, by result id, and the results whole when they are kept
-  private async Task<(IReadOnlyDictionary<string, string> Sessions, IReadOnlyList<Result>? Rows)> LookUpResultsAsync(IReadOnlyCollection<string> ids,
-                                                                                                                     bool                        keepResults,
-                                                                                                                     CancellationToken           cancellationToken)
+  private async Task<(IReadOnlyDictionary<string, string> Sessions, IReadOnlyList<Result>? Rows)> LookUpResultsAsync(IReadOnlySet<string> ids,
+                                                                                                                     bool                 keepResults,
+                                                                                                                     CancellationToken    cancellationToken)
   {
     if (ids.Count == 0)
     {

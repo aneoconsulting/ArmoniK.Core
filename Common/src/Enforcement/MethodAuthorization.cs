@@ -96,30 +96,30 @@ public enum ListingTarget
 /// </summary>
 public sealed record RequestTargets
 {
-  private RequestTargets(IReadOnlyCollection<string> sessionIds,
-                         string?                     sessionId,
-                         IReadOnlyCollection<string> taskIds,
-                         IReadOnlyCollection<string> resultIds,
-                         string?                     partition = null)
+  private RequestTargets(IEnumerable<string> sessionIds,
+                         string?             sessionId,
+                         IEnumerable<string> taskIds,
+                         IEnumerable<string> resultIds,
+                         string?             partition = null)
   {
-    SessionIds = sessionIds;
+    SessionIds = sessionIds.ToHashSet(StringComparer.Ordinal);
     SessionId  = sessionId;
-    TaskIds    = taskIds;
-    ResultIds  = resultIds;
+    TaskIds    = taskIds.ToHashSet(StringComparer.Ordinal);
+    ResultIds  = resultIds.ToHashSet(StringComparer.Ordinal);
     Partition  = partition;
   }
 
   /// <summary>Sessions decided on</summary>
-  public IReadOnlyCollection<string> SessionIds { get; }
+  public IReadOnlySet<string> SessionIds { get; }
 
   /// <summary>Session the tasks and results named must belong to, null when they are not confined to one</summary>
   public string? SessionId { get; }
 
   /// <summary>Tasks the request acts on</summary>
-  public IReadOnlyCollection<string> TaskIds { get; }
+  public IReadOnlySet<string> TaskIds { get; }
 
   /// <summary>Results the request names</summary>
-  public IReadOnlyCollection<string> ResultIds { get; }
+  public IReadOnlySet<string> ResultIds { get; }
 
   /// <summary>Partition the request acts on</summary>
   public string? Partition { get; }
@@ -136,8 +136,8 @@ public sealed record RequestTargets
              ? []
              : [sessionId],
            sessionId,
-           taskIds.ToList(),
-           resultIds.ToList());
+           taskIds,
+           resultIds);
 
   /// <summary>A request naming one session</summary>
   public static RequestTargets OfSession(string sessionId)
@@ -164,10 +164,10 @@ public sealed record RequestTargets
   public static RequestTargets OfListing(IEnumerable<string> sessionIds,
                                          IEnumerable<string> taskIds,
                                          IEnumerable<string> resultIds)
-    => new(sessionIds.ToList(),
+    => new(sessionIds,
            null,
-           taskIds.ToList(),
-           resultIds.ToList());
+           taskIds,
+           resultIds);
 
   /// <summary>A request acting on a partition</summary>
   public static RequestTargets OfPartition(string partition)
