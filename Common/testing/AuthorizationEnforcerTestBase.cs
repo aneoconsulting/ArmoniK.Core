@@ -977,7 +977,8 @@ public class AuthorizationEnforcerTestBase
                               .Select(i => $"missing-{i:D2}")
                               .ToList();
       Assert.That(Assert.ThrowsAsync<TaskNotFoundException>(() => Cancel(Alice,
-                                                                         missing.Prepend("t-alice")))!.Message,
+                                                                         missing.Prepend("t-alice")
+                                                                                .Append("missing-00")))!.Message,
                   Is.EqualTo($"Tasks not found: {string.Join(", ", missing.Take(10))} and 2 more"));
 
       var forbidden = Assert.ThrowsAsync<RpcException>(() => Cancel(Auditor,

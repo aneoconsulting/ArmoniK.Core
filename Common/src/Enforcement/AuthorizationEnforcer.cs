@@ -616,17 +616,20 @@ public class AuthorizationEnforcer
     var shown = absent.Count != 0
                   ? absent
                   : refused;
+    // An id named twice is given once
+    var shownIds = shown.Select(refusal => refusal.Id)
+                        .Distinct(StringComparer.Ordinal)
+                        .ToList();
     Refuse(request.Service,
            request.Method,
            request.Caller,
            request.Rule,
-           shown.Select(refusal => refusal.Id),
+           shownIds,
            shown[0].Verdict.Reason,
            shown[0].Verdict.Outcome,
            request.Generation);
 
-    var described = Describe(shown.Select(refusal => refusal.Id)
-                                  .ToList());
+    var described = Describe(shownIds);
     throw absent.Count != 0
             ? notFound(described)
             : new RpcException(new Status(StatusCode.PermissionDenied,

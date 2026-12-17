@@ -353,7 +353,7 @@ public class MethodAuthorizationTest
                    "s1"),
     ])!;
 
-    Assert.That(targets.ListedSessionIds,
+    Assert.That(targets.SessionIds,
                 Is.EquivalentTo(new[]
                                 {
                                   "s1",
@@ -374,7 +374,7 @@ public class MethodAuthorizationTest
                                              "t1"),
                               ])!;
 
-    Assert.That(targets.ListedSessionIds,
+    Assert.That(targets.SessionIds,
                 Is.EquivalentTo(new[]
                                 {
                                   "s1",
@@ -449,7 +449,7 @@ public class MethodAuthorizationTest
                                            "r1"),
                                 ])!;
 
-    Assert.That(targets.ListedSessionIds,
+    Assert.That(targets.SessionIds,
                 Is.EquivalentTo(new[]
                                 {
                                   "s1",
