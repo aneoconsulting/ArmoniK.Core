@@ -103,6 +103,27 @@ public class ForwardedClientCertificateTest
   public void TextQuotedValuesMayEndWithAnEscapedBackslash()
     => AssertIsClient($"Subject=\"CN=svc\\\\\";Cert=\"{Escaped(client_)}\"");
 
+  [TestCase("Subject=\"CN=Test Client,OU=Lyft,L=San Francisco,ST=CA,C=US\"")]
+  [TestCase("Subject=\"CN=a;b\"")]
+  [TestCase("Subject=\"CN=a\\,b\"")]
+  [TestCase("Subject=\"\\\"\"")]
+  [TestCase("Subject=\"a\\b\"")]
+  [TestCase("Subject=\"\"")]
+  [TestCase("Subject=")]
+  public void TextQuotedOrEmptyValuesDoNotSplitTheElement(string field)
+  {
+    AssertIsClient($"{field};Cert=\"{Escaped(client_)}\"");
+    AssertIsClient($"Cert=\"{Escaped(client_)}\";{field}");
+  }
+
+  [Test]
+  public void TextHashMayBeQuoted()
+    => AssertIsClient($"Hash=\"{Hash(client_)}\";Cert=\"{Escaped(client_)}\"");
+
+  [Test]
+  public void TextAroundTheHeaderIsTrimmed()
+    => AssertIsClient($"  Cert=\"{Escaped(client_)}\"\t");
+
   [TestCase("By=https://ingress.example/id?x=1")]
   [TestCase("URI=urn:example:user=alice")]
   public void TextUnquotedValuesMayHoldAnEqualSign(string field)
@@ -134,6 +155,32 @@ public class ForwardedClientCertificateTest
   [Test]
   public void SeveralTextElementsAreRefused()
     => AssertRefused($"Cert=\"{Escaped(other_)}\",Cert=\"{Escaped(client_)}\"");
+
+  [TestCase("By=http://frontend.lyft.com")]
+  [TestCase("Subject=\"CN=a,OU=b\"")]
+  [TestCase("Subject=\"\\\",\"")]
+  [TestCase("")]
+  public void ATextElementAfterTheCertificateIsRefused(string element)
+    => AssertRefused($"Subject=\"CN=a,OU=b\";Cert=\"{Escaped(client_)}\",{element}");
+
+  [Test]
+  public void ATextElementBeforeTheCertificateIsRefused()
+    => AssertRefused($"Subject=\"CN=a,OU=b\",Subject=\"CN=c;d\";Cert=\"{Escaped(client_)}\"");
+
+  [TestCase("Subject=\"a\"b")]
+  [TestCase("Subject=\"a\\\"")]
+  [TestCase("Subject=a\"b\"")]
+  [TestCase("Sub;ject=a")]
+  [TestCase("Sub,ject=a")]
+  [TestCase("\"Subject\"=a")]
+  [TestCase("=a")]
+  [TestCase("Subject")]
+  [TestCase("")]
+  public void AMalformedPairNextToAValidCertificateIsRefused(string field)
+  {
+    AssertRefused($"{field};Cert=\"{Escaped(client_)}\"");
+    AssertRefused($"Cert=\"{Escaped(client_)}\";{field}");
+  }
 
   [Test]
   public void SeveralJsonElementsAreRefused()
