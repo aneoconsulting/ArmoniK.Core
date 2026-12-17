@@ -25,8 +25,7 @@ using System.Threading.Tasks;
 using ArmoniK.Core.Adapters.Memory;
 using ArmoniK.Core.Base;
 using ArmoniK.Core.Base.DataStructures;
-using ArmoniK.Core.Common.Auth;
-using ArmoniK.Core.Common.Auth.Authentication;
+using ArmoniK.Core.Common.Enforcement;
 using ArmoniK.Core.Common.Injection;
 using ArmoniK.Core.Common.Pollster;
 using ArmoniK.Core.Common.Storage;
@@ -34,7 +33,6 @@ using ArmoniK.Core.Common.Storage.Events;
 using ArmoniK.Core.Common.Utils;
 
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
@@ -109,9 +107,10 @@ public static class Program
              .AddSingleton<IPullQueueStorage>(sp => sp.GetRequiredService<QueueStorage>())
              .AddArmoniKControlPlane(builder.Configuration)
              // Takes precedence over the default notification over HTTP
-             .AddSingleton<ICancelledTaskNotifier>(sp => sp.GetRequiredService<InProcessAgents>())
-             .AddClientSubmitterAuthServices(builder.Configuration,
-                                             out var authCache);
+             .AddSingleton<ICancelledTaskNotifier>(sp => sp.GetRequiredService<InProcessAgents>());
+
+      var authorizationEnabled = builder.Services.AddArmoniKAuthorization(builder.Configuration,
+                                                                          logger.GetLogger());
 
       new ObjectBuilder().Build(builder.Services,
                                 builder.Configuration,
@@ -156,17 +155,7 @@ public static class Program
                                    }
 
                                    Listen(options.GrpcPort,
-                                          listenOptions =>
-                                          {
-                                            listenOptions.Protocols = HttpProtocols.Http2;
-                                            listenOptions.Use(async (context,
-                                                                     next) =>
-                                                              {
-                                                                await next()
-                                                                  .ConfigureAwait(false);
-                                                                authCache.FlushConnection(context.ConnectionId);
-                                                              });
-                                          });
+                                          listenOptions => listenOptions.Protocols = HttpProtocols.Http2);
                                    Listen(options.HttpPort,
                                           listenOptions => listenOptions.Protocols = HttpProtocols.Http1);
                                  });
@@ -175,8 +164,12 @@ public static class Program
 
       app.UseRouting();
       app.UseGrpcWeb();
-      app.UseAuthentication();
-      app.UseAuthorization();
+      // Before the endpoints, so that the request of a caller without valid credentials is never read
+      if (authorizationEnabled)
+      {
+        app.UseCallerAuthentication();
+      }
+
       app.MapArmoniKControlPlane(endpoint => endpoint.EnableGrpcWeb());
 
       foreach (var tag in Enum.GetValues<HealthCheckTag>())
@@ -190,6 +183,13 @@ public static class Program
 
       await InitStorage(app.Services)
         .ConfigureAwait(false);
+
+      // The grants are kept in memory: they are written from the configuration at each start
+      if (authorizationEnabled)
+      {
+        await app.Services.InitArmoniKAuthorizationAsync(true)
+                 .ConfigureAwait(false);
+      }
 
       var appLogger = app.Services.GetRequiredService<ILogger<StandaloneOptions>>();
       appLogger.LogInformation("ArmoniK standalone: gRPC on port {GrpcPort}, gRPC-Web and health checks on port {HttpPort}, {Slots} compute slots, data in {DataFolder}",
@@ -231,8 +231,8 @@ public static class Program
     IInitializable[] components =
     [
       services.GetRequiredService<ITaskTable>(), services.GetRequiredService<ISessionTable>(), services.GetRequiredService<IResultTable>(),
-      services.GetRequiredService<IPartitionTable>(), services.GetRequiredService<IAuthenticationTable>(), services.GetRequiredService<ITaskWatcher>(),
-      services.GetRequiredService<IResultWatcher>(), services.GetRequiredService<IPushQueueStorage>(), services.GetRequiredService<IObjectStorage>(),
+      services.GetRequiredService<IPartitionTable>(), services.GetRequiredService<ITaskWatcher>(), services.GetRequiredService<IResultWatcher>(),
+      services.GetRequiredService<IPushQueueStorage>(), services.GetRequiredService<IObjectStorage>(),
     ];
 
     foreach (var component in components)

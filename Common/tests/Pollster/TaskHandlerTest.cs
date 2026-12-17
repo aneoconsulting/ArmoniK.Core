@@ -1323,6 +1323,8 @@ public class TaskHandlerTest
 
     public Task<string> SetSessionDataAsync(IEnumerable<string> partitionIds,
                                             TaskOptions         defaultOptions,
+                                            string?             owner,
+                                            IEnumerable<string> createdUnder,
                                             CancellationToken   cancellationToken = default)
     {
       sessionData_ = new SessionData(Guid.NewGuid()
@@ -1775,7 +1777,9 @@ public class TaskHandlerTest
                                                                                "",
                                                                                "",
                                                                                "",
-                                                                               ""))
+                                                                               ""),
+                                                               null,
+                                                               [])
                              .ConfigureAwait(false);
 
     var acquired = await testServiceProvider.TaskHandler.AcquireTask()
@@ -1841,7 +1845,9 @@ public class TaskHandlerTest
                                                                                "",
                                                                                "",
                                                                                "",
-                                                                               ""))
+                                                                               ""),
+                                                               null,
+                                                               [])
                              .ConfigureAwait(false);
 
     var acquired = await testServiceProvider.TaskHandler.AcquireTask()

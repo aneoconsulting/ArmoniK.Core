@@ -165,6 +165,8 @@ public class AgentTest
                                                    Partition,
                                                  },
                                                  Options.ToTaskOptions(),
+                                                 null,
+                                                 [],
                                                  CancellationToken.None)
                             .Result;
 
@@ -742,6 +744,27 @@ public class AgentTest
                                                                           holder.Session,
                                                                           holder.Token,
                                                                           CancellationToken.None));
+  }
+
+  [Test]
+  public void SubmitTaskInAPartitionOfAnotherSessionShouldThrow()
+  {
+    using var holder = new AgentHolder();
+
+    Assert.ThrowsAsync<PartitionNotInSessionException>(() => holder.Agent.SubmitTasks(new TaskSubmissionRequest[]
+                                                                                      {
+                                                                                        new("payload",
+                                                                                            new TaskOptions(Options)
+                                                                                            {
+                                                                                              PartitionId = "another-partition",
+                                                                                            }.ToNullableTaskOptions(),
+                                                                                            new List<string>(),
+                                                                                            new List<string>()),
+                                                                                      },
+                                                                                      null,
+                                                                                      holder.Session,
+                                                                                      holder.Token,
+                                                                                      CancellationToken.None));
   }
 
   [Test]
