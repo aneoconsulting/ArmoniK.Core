@@ -195,9 +195,19 @@ public sealed class Agent : IAgent
 
     try
     {
-      var opaqueId = (await resultTable_.GetResult(resultId,
-                                                   cancellationToken)
-                                        .ConfigureAwait(false)).OpaqueId;
+      var result = await resultTable_.GetResult(resultId,
+                                                cancellationToken)
+                                     .ConfigureAwait(false);
+
+      // A result of another session is answered as a missing one, so that the worker learns nothing about it
+      if (result.SessionId != sessionData_.SessionId)
+      {
+        logger_.LogWarning("Worker requested the data of result {ResultId} from another session",
+                           resultId);
+        throw new ResultNotFoundException($"Key '{resultId}' not found");
+      }
+
+      var opaqueId = result.OpaqueId;
 
       await using var fs = new FileStream(Path.Combine(Folder,
                                                        resultId),
@@ -250,11 +260,11 @@ public sealed class Agent : IAgent
   }
 
   /// <inheritdoc />
-  public Task<ICollection<TaskCreationRequest>> SubmitTasks(ICollection<TaskSubmissionRequest> requests,
-                                                            TaskOptions?                       taskOptions,
-                                                            string                             sessionId,
-                                                            string                             token,
-                                                            CancellationToken                  cancellationToken)
+  public async Task<ICollection<TaskCreationRequest>> SubmitTasks(ICollection<TaskSubmissionRequest> requests,
+                                                                  TaskOptions?                       taskOptions,
+                                                                  string                             sessionId,
+                                                                  string                             token,
+                                                                  CancellationToken                  cancellationToken)
   {
     ThrowIfInvalidToken(token);
 
@@ -267,8 +277,7 @@ public sealed class Agent : IAgent
 
     if (requests.Count == 0)
     {
-      return Task.FromResult(Array.Empty<TaskCreationRequest>()
-                                  .AsICollection());
+      return Array.Empty<TaskCreationRequest>();
     }
 
     var createdTasks = requests.Select(creation => new TaskCreationRequest(uuidGenerator_.GenerateUuid()
@@ -282,8 +291,13 @@ public sealed class Agent : IAgent
     TaskLifeCycleHelper.ValidatePartitions(sessionData_,
                                            createdTasks);
 
+    await ThrowIfResultsOfAnotherSession(createdTasks.SelectMany(task => task.DataDependencies.Concat(task.ExpectedOutputKeys)
+                                                                             .Append(task.PayloadId)),
+                                         cancellationToken)
+      .ConfigureAwait(false);
+
     createdTasks_.Add(createdTasks);
-    return Task.FromResult(createdTasks);
+    return createdTasks;
   }
 
   /// <inheritdoc />
@@ -295,7 +309,8 @@ public sealed class Agent : IAgent
 
     var now = DateTime.UtcNow;
 
-    var results = requests.Select(tuple => (new Result(tuple.request.SessionId,
+    // The results are created in the session of the task, whatever the session named in the request
+    var results = requests.Select(tuple => (new Result(sessionData_.SessionId,
                                                        uuidGenerator_.GenerateUuid()
                                                                      .ToString(),
                                                        tuple.request.Name,
@@ -318,13 +333,18 @@ public sealed class Agent : IAgent
   }
 
   /// <inheritdoc />
-  public Task<ICollection<string>> NotifyResultData(string              token,
-                                                    ICollection<string> resultIds,
-                                                    CancellationToken   cancellationToken)
+  public async Task<ICollection<string>> NotifyResultData(string              token,
+                                                          ICollection<string> resultIds,
+                                                          CancellationToken   cancellationToken)
   {
     ThrowIfInvalidToken(token);
+
+    await ThrowIfResultsOfAnotherSession(resultIds,
+                                         cancellationToken)
+      .ConfigureAwait(false);
+
     notifiedResults_.Add(resultIds);
-    return Task.FromResult(resultIds);
+    return resultIds;
   }
 
   /// <inheritdoc />
@@ -334,7 +354,8 @@ public sealed class Agent : IAgent
   {
     ThrowIfInvalidToken(token);
 
-    var results = requests.Select(request => new Result(request.SessionId,
+    // The results are created in the session of the task, whatever the session named in the request
+    var results = requests.Select(request => new Result(sessionData_.SessionId,
                                                         uuidGenerator_.GenerateUuid()
                                                                       .ToString(),
                                                         request.Name,
@@ -457,6 +478,49 @@ public sealed class Agent : IAgent
     }
 
     return resultsToComplete;
+  }
+
+  /// <summary>
+  ///   Refuse the result ids, received from the worker, that belong to another session than the one of the task.
+  ///   They are answered as missing results, so that the worker learns nothing about them.
+  /// </summary>
+  /// <param name="resultIds">Result ids received from the worker</param>
+  /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
+  /// <exception cref="RpcException">when a result belongs to another session</exception>
+  /// <remarks>
+  ///   The results created by this agent are not yet in the result table and are always in the session of the task.
+  ///   The ids that match no result are left to the checks done when the tasks are finalized.
+  /// </remarks>
+  private async Task ThrowIfResultsOfAnotherSession(IEnumerable<string> resultIds,
+                                                    CancellationToken   cancellationToken)
+  {
+    var createdResultIds = createdResults_.SelectMany(results => results)
+                                          .Select(result => result.ResultId)
+                                          .ToHashSet();
+    var ids = resultIds.Where(id => !createdResultIds.Contains(id))
+                       .ToHashSet();
+
+    if (ids.Count == 0)
+    {
+      return;
+    }
+
+    var sessionId = sessionData_.SessionId;
+    var foreignIds = await resultTable_.GetResults(result => ids.Contains(result.ResultId) && result.SessionId != sessionId,
+                                                   result => result.ResultId,
+                                                   cancellationToken)
+                                       .ToListAsync(cancellationToken)
+                                       .ConfigureAwait(false);
+
+    if (foreignIds.Count > 0)
+    {
+      logger_.LogWarning("Worker referenced results from another session: {@ResultIds}",
+                         foreignIds);
+      var message = $"Results not found: {string.Join(", ", foreignIds)}";
+      throw new RpcException(new Status(StatusCode.NotFound,
+                                        message),
+                             message);
+    }
   }
 
   private void ThrowIfInvalidToken(string token)

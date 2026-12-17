@@ -102,7 +102,10 @@ public interface IAgent : IDisposable
   ///   Create results metadata
   /// </summary>
   /// <param name="token">Worker token for request validation</param>
-  /// <param name="requests">Requests containing the results to create</param>
+  /// <param name="requests">
+  ///   Requests containing the results to create, in the session of the task whatever the session they
+  ///   name
+  /// </param>
   /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
   /// <returns>
   ///   Reply sent to the worker with the created results
@@ -116,7 +119,7 @@ public interface IAgent : IDisposable
   /// </summary>
   /// <param name="requests">Requests containing the tasks to submit</param>
   /// <param name="taskOptions">Options to apply to the tasks</param>
-  /// <param name="sessionId">Session id to which the tasks belong</param>
+  /// <param name="sessionId">Session id named by the worker, not used: the tasks are submitted in the session of the task</param>
   /// <param name="token">Worker token for request validation</param>
   /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
   /// <returns>
@@ -132,7 +135,10 @@ public interface IAgent : IDisposable
   ///   Create a result (with data and metadata)
   /// </summary>
   /// <param name="token">Worker token for request validation</param>
-  /// <param name="requests">Requests containing the result to create and their data</param>
+  /// <param name="requests">
+  ///   Requests containing the result to create and their data, in the session of the task whatever the session
+  ///   they name
+  /// </param>
   /// <param name="cancellationToken">Token used to cancel the execution of the method</param>
   /// <returns>
   ///   Reply sent to the worker with the id of the created result
