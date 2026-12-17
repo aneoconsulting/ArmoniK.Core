@@ -55,6 +55,10 @@ public static class TaskLifeCycleHelper
   ///   Merged task options
   /// </returns>
   /// <exception cref="PartitionNotInSessionException">when partition in incoming tasks options is not allowed in the session</exception>
+  /// <exception cref="RpcException">
+  ///   when priority in incoming tasks options is lower than 1 or greater than
+  ///   <paramref name="maxPriority" />
+  /// </exception>
   public static TaskOptions ValidateSession(SessionData       sessionData,
                                             TaskOptions?      submissionOptions,
                                             string            parentTaskId,
@@ -80,14 +84,9 @@ public static class TaskLifeCycleHelper
     ThrowIfPartitionNotInSession(sessionData,
                                  localOptions.PartitionId);
 
-    if (localOptions.Priority > maxPriority)
-    {
-      var exception = new RpcException(new Status(StatusCode.InvalidArgument,
-                                                  $"Max priority is {maxPriority}"));
-      logger.LogError(exception,
-                      "Invalid Argument");
-      throw exception;
-    }
+    ThrowIfPriorityOutOfRange(localOptions.Priority,
+                              maxPriority,
+                              logger);
 
     // we are on client side
     if (sessionData.SessionId == parentTaskId && !sessionData.ClientSubmission)
@@ -117,6 +116,42 @@ public static class TaskLifeCycleHelper
     {
       ThrowIfPartitionNotInSession(sessionData,
                                    request.Options.PartitionId);
+    }
+  }
+
+  /// <summary>
+  ///   Validate that the priority of the tasks to create is supported by the queue, once their own options are merged
+  /// </summary>
+  /// <param name="requests">Tasks to create</param>
+  /// <param name="maxPriority">Max priority managed by the queue</param>
+  /// <param name="logger">Logger used to produce logs</param>
+  /// <exception cref="RpcException">
+  ///   when the priority of a task is lower than 1 or greater than
+  ///   <paramref name="maxPriority" />
+  /// </exception>
+  public static void ValidatePriorities(IEnumerable<TaskCreationRequest> requests,
+                                        int                              maxPriority,
+                                        ILogger                          logger)
+  {
+    foreach (var request in requests)
+    {
+      ThrowIfPriorityOutOfRange(request.Options.Priority,
+                                maxPriority,
+                                logger);
+    }
+  }
+
+  private static void ThrowIfPriorityOutOfRange(int     priority,
+                                                int     maxPriority,
+                                                ILogger logger)
+  {
+    if (priority < 1 || priority > maxPriority)
+    {
+      var exception = new RpcException(new Status(StatusCode.InvalidArgument,
+                                                  $"Priority is {priority}, but it should be between 1 and the max priority {maxPriority}"));
+      logger.LogError(exception,
+                      "Invalid Argument");
+      throw exception;
     }
   }
 

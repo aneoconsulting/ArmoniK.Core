@@ -281,6 +281,9 @@ public sealed class Agent : IAgent
                                .AsICollection();
     TaskLifeCycleHelper.ValidatePartitions(sessionData_,
                                            createdTasks);
+    TaskLifeCycleHelper.ValidatePriorities(createdTasks,
+                                           pushQueueStorage_.MaxPriority,
+                                           logger_);
 
     createdTasks_.Add(createdTasks);
     return Task.FromResult(createdTasks);

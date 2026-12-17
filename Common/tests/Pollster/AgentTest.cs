@@ -768,6 +768,32 @@ public class AgentTest
   }
 
   [Test]
+  [TestCase(-1)]
+  [TestCase(11)]
+  public void SubmitTaskWithPriorityOutOfRangeShouldThrow(int priority)
+  {
+    using var holder = new AgentHolder();
+
+    Assert.That(() => holder.Agent.SubmitTasks(new TaskSubmissionRequest[]
+                                               {
+                                                 new("payload",
+                                                     new TaskOptions(Options)
+                                                     {
+                                                       Priority = priority,
+                                                     }.ToNullableTaskOptions(),
+                                                     new List<string>(),
+                                                     new List<string>()),
+                                               },
+                                               null,
+                                               holder.Session,
+                                               holder.Token,
+                                               CancellationToken.None),
+                Throws.InstanceOf<RpcException>()
+                      .With.Property(nameof(RpcException.StatusCode))
+                      .EqualTo(StatusCode.InvalidArgument));
+  }
+
+  [Test]
   [TestCase(false)]
   [TestCase(true)]
   public async Task SubmitTasksCreateOneRequestShouldSucceed(bool optionsNull)

@@ -383,6 +383,9 @@ public class GrpcTasksService : Task.TasksBase
                                   .ToList();
     TaskLifeCycleHelper.ValidatePartitions(sessionData,
                                            creationRequests);
+    TaskLifeCycleHelper.ValidatePriorities(creationRequests,
+                                           pushQueueStorage_.MaxPriority,
+                                           logger_);
     try
     {
       await TaskLifeCycleHelper.CreateTasks(taskTable_,
