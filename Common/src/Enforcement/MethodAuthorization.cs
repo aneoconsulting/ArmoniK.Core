@@ -596,94 +596,92 @@ public static class MethodAuthorization
            Listing: target,
            ListedTargets: request => listedTargets((TRequest)request));
 
-  /// <summary>Sessions or tasks a task filter confines a listing to, null when a branch names neither</summary>
-  private static RequestTargets? ListedTargets(Filters? filters)
-    => ListedTargets(filters?.Or.Select(branch => branch.And.Where(field => field.Field?.FieldCase      == TaskField.FieldOneofCase.TaskSummaryField        &&
-                                                                            field.ValueConditionCase    == FilterField.ValueConditionOneofCase.FilterString &&
-                                                                            field.FilterString.Operator == FilterStringOperator.Equal)
-                                                        .Select(field => field.Field.TaskSummaryField.Field switch
-                                                                         {
-                                                                           TaskSummaryEnumField.SessionId => (Named.Session, field.FilterString.Value),
-                                                                           TaskSummaryEnumField.TaskId    => (Named.Item, field.FilterString.Value),
-                                                                           _                              => (Named.Nothing, field.FilterString.Value),
-                                                                         })),
-                     true);
-
-  /// <summary>Sessions or results a result filter confines a listing to, null when a branch names neither</summary>
-  private static RequestTargets? ListedTargets(Api.gRPC.V1.Results.Filters? filters)
-    => ListedTargets(filters?.Or.Select(branch => branch.And.Where(field => field.Field?.FieldCase == ResultField.FieldOneofCase.ResultRawField &&
-                                                                            field.ValueConditionCase == Api.gRPC.V1.Results.FilterField.ValueConditionOneofCase
-                                                                                                           .FilterString && field.FilterString.Operator ==
-                                                                            FilterStringOperator.Equal)
-                                                        .Select(field => field.Field.ResultRawField.Field switch
-                                                                         {
-                                                                           ResultRawEnumField.SessionId => (Named.Session, field.FilterString.Value),
-                                                                           ResultRawEnumField.ResultId  => (Named.Item, field.FilterString.Value),
-                                                                           _                            => (Named.Nothing, field.FilterString.Value),
-                                                                         })),
-                     false);
-
   /// <summary>
-  ///   What a filter confines a listing to: a filter is an OR of branches, each an AND of conditions, so it is confined
-  ///   when every branch requires its session, or the task or result listed, to equal a value
+  ///   Sessions or tasks a task filter confines a listing to: a filter is an OR of branches, each an AND of conditions,
+  ///   so it is confined when every branch requires its session, or the task listed, to equal a value
   /// </summary>
   /// <remarks>
-  ///   Every row the filter matches is in one of the sessions named, or is one of the tasks or results named, so deciding
-  ///   on their sessions decides the whole listing. A branch requiring several values matches only what meets all of
-  ///   them: keeping one still covers it, the session preferably, which needs no lookup.
+  ///   Every task the filter matches is in one of the sessions named, or is one of the tasks named, so deciding on their
+  ///   sessions decides the whole listing. A branch requiring several values matches only what meets all of them:
+  ///   keeping one still covers it, the session preferably, which needs no lookup. A result filter is read the same way.
   /// </remarks>
-  /// <param name="branches">For each branch, the conditions requiring a field to equal a value</param>
-  /// <param name="tasks">Whether the items listed are tasks, rather than results</param>
-  /// <returns>What the listing names, null when a branch names nothing or when there is no branch</returns>
-  private static RequestTargets? ListedTargets(IEnumerable<IEnumerable<(Named Field, string Value)>>? branches,
-                                               bool                                                   tasks)
+  /// <param name="filters">Filter of the listing</param>
+  /// <returns>What the listing names, null when a branch names neither or when there is no branch</returns>
+  private static RequestTargets? ListedTargets(Filters? filters)
   {
-    var sessions = new HashSet<string>(StringComparer.Ordinal);
-    var items    = new HashSet<string>(StringComparer.Ordinal);
-    var any      = false;
-    foreach (var branch in branches ?? [])
+    if (filters is null || filters.Or.Count == 0)
     {
-      var conditions = branch.ToList();
-      if (conditions.FirstOrDefault(condition => condition.Field == Named.Session) is (Named.Session, var session))
+      return null;
+    }
+
+    var sessions = new HashSet<string>(StringComparer.Ordinal);
+    var tasks    = new HashSet<string>(StringComparer.Ordinal);
+    foreach (var branch in filters.Or)
+    {
+      var equalities = branch.And.Where(field => field.Field?.FieldCase      == TaskField.FieldOneofCase.TaskSummaryField        &&
+                                                 field.ValueConditionCase    == FilterField.ValueConditionOneofCase.FilterString &&
+                                                 field.FilterString.Operator == FilterStringOperator.Equal)
+                             .ToList();
+      var session = equalities.FirstOrDefault(field => field.Field.TaskSummaryField.Field == TaskSummaryEnumField.SessionId);
+      var task    = equalities.FirstOrDefault(field => field.Field.TaskSummaryField.Field == TaskSummaryEnumField.TaskId);
+      if (session is not null)
       {
-        sessions.Add(session);
+        sessions.Add(session.FilterString.Value);
       }
-      else if (conditions.FirstOrDefault(condition => condition.Field == Named.Item) is (Named.Item, var item))
+      else if (task is not null)
       {
-        items.Add(item);
+        tasks.Add(task.FilterString.Value);
       }
       else
       {
         return null;
       }
-
-      any = true;
     }
 
-    if (!any)
+    return RequestTargets.OfListing(sessions,
+                                    tasks,
+                                    []);
+  }
+
+  /// <summary>
+  ///   Sessions or results a result filter confines a listing to, read as a task filter is by
+  ///   <see cref="ListedTargets(Filters?)" />
+  /// </summary>
+  /// <param name="filters">Filter of the listing</param>
+  /// <returns>What the listing names, null when a branch names neither or when there is no branch</returns>
+  private static RequestTargets? ListedTargets(Api.gRPC.V1.Results.Filters? filters)
+  {
+    if (filters is null || filters.Or.Count == 0)
     {
       return null;
     }
 
+    var sessions = new HashSet<string>(StringComparer.Ordinal);
+    var results  = new HashSet<string>(StringComparer.Ordinal);
+    foreach (var branch in filters.Or)
+    {
+      var equalities = branch.And.Where(field => field.Field?.FieldCase      == ResultField.FieldOneofCase.ResultRawField                            &&
+                                                 field.ValueConditionCase    == Api.gRPC.V1.Results.FilterField.ValueConditionOneofCase.FilterString &&
+                                                 field.FilterString.Operator == FilterStringOperator.Equal)
+                             .ToList();
+      var session = equalities.FirstOrDefault(field => field.Field.ResultRawField.Field == ResultRawEnumField.SessionId);
+      var result  = equalities.FirstOrDefault(field => field.Field.ResultRawField.Field == ResultRawEnumField.ResultId);
+      if (session is not null)
+      {
+        sessions.Add(session.FilterString.Value);
+      }
+      else if (result is not null)
+      {
+        results.Add(result.FilterString.Value);
+      }
+      else
+      {
+        return null;
+      }
+    }
+
     return RequestTargets.OfListing(sessions,
-                                    tasks
-                                      ? items
-                                      : [],
-                                    tasks
-                                      ? []
-                                      : items);
-  }
-
-  /// <summary>What a condition of a filter requires to equal a value</summary>
-  private enum Named
-  {
-    /// <summary>Neither the session nor the listed item</summary>
-    Nothing,
-
-    /// <summary>The session</summary>
-    Session,
-
-    /// <summary>The task or result listed</summary>
-    Item,
+                                    [],
+                                    results);
   }
 }
