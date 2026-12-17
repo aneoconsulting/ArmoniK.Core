@@ -160,6 +160,71 @@ public class GrpcResultsServiceTests
   }
 
   [Test]
+  [TestCase("")]
+  [TestCase("SessionThatDoesNotExist")]
+  public async Task CreateResultsMetaDataInMissingSessionShouldFail(string sessionId)
+  {
+    var resultClient = new Results.ResultsClient(channel_);
+
+    var ex = Assert.ThrowsAsync<RpcException>(async () => await resultClient.CreateResultsMetaDataAsync(new CreateResultsMetaDataRequest
+                                                                                                        {
+                                                                                                          SessionId = sessionId,
+                                                                                                          Results =
+                                                                                                          {
+                                                                                                            new CreateResultsMetaDataRequest.Types.ResultCreate
+                                                                                                            {
+                                                                                                              Name = "Result in a missing session",
+                                                                                                            },
+                                                                                                          },
+                                                                                                        })
+                                                                            .ConfigureAwait(false));
+
+    Assert.That(ex!.StatusCode,
+                Is.EqualTo(StatusCode.NotFound));
+
+    var created = await helper_!.GetRequiredService<IResultTable>()
+                                .GetResults(result => result.SessionId == sessionId,
+                                            result => result.ResultId)
+                                .ToListAsync()
+                                .ConfigureAwait(false);
+    Assert.That(created,
+                Is.Empty);
+  }
+
+  [Test]
+  [TestCase("")]
+  [TestCase("SessionThatDoesNotExist")]
+  public async Task CreateResultsInMissingSessionShouldFail(string sessionId)
+  {
+    var resultClient = new Results.ResultsClient(channel_);
+
+    var ex = Assert.ThrowsAsync<RpcException>(async () => await resultClient.CreateResultsAsync(new CreateResultsRequest
+                                                                                                {
+                                                                                                  SessionId = sessionId,
+                                                                                                  Results =
+                                                                                                  {
+                                                                                                    new CreateResultsRequest.Types.ResultCreate
+                                                                                                    {
+                                                                                                      Name = "Result in a missing session",
+                                                                                                      Data = ByteString.CopyFromUtf8("data"),
+                                                                                                    },
+                                                                                                  },
+                                                                                                })
+                                                                            .ConfigureAwait(false));
+
+    Assert.That(ex!.StatusCode,
+                Is.EqualTo(StatusCode.NotFound));
+
+    var created = await helper_!.GetRequiredService<IResultTable>()
+                                .GetResults(result => result.SessionId == sessionId,
+                                            result => result.ResultId)
+                                .ToListAsync()
+                                .ConfigureAwait(false);
+    Assert.That(created,
+                Is.Empty);
+  }
+
+  [Test]
   public async Task ImportingNonExistingResultShouldFail()
   {
     var resultClient = new Results.ResultsClient(channel_);

@@ -170,6 +170,12 @@ public class GrpcResultsService : Results.ResultsBase
                                                                                   ServerCallContext            context)
   {
     using var measure = meter_.CountAndTime();
+
+    // Refuses a session that does not exist, so that results are not created in it
+    await context.GetSessionAsync(sessionTable_,
+                                  request.SessionId)
+                 .ConfigureAwait(false);
+
     var results = request.Results.Select(rc => new Result(request.SessionId,
                                                           uuidGenerator_.GenerateUuid()
                                                                         .ToString(),
@@ -216,6 +222,11 @@ public class GrpcResultsService : Results.ResultsBase
     using var     measure   = meter_.CountAndTime();
     var           opaqueIds = new ConcurrentBag<byte[]>();
     List<Result>? results   = null;
+
+    // Refuses a session that does not exist before its data is stored
+    await context.GetSessionAsync(sessionTable_,
+                                  request.SessionId)
+                 .ConfigureAwait(false);
 
     try
     {

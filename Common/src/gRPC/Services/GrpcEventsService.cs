@@ -19,6 +19,7 @@ using System;
 using System.Threading.Tasks;
 
 using ArmoniK.Api.gRPC.V1.Events;
+using ArmoniK.Core.Common.Enforcement;
 using ArmoniK.Core.Common.Meter;
 using ArmoniK.Core.Common.Storage;
 using ArmoniK.Core.Common.Storage.Events;
@@ -36,6 +37,7 @@ public class GrpcEventsService : Events.EventsBase
   private readonly FunctionExecutionMetrics<GrpcEventsService> meter_;
   private readonly IResultTable                                resultTable_;
   private readonly IResultWatcher                              resultWatcher_;
+  private readonly ISessionTable                               sessionTable_;
   private readonly ITaskTable                                  taskTable_;
   private readonly ITaskWatcher                                taskWatcher_;
 
@@ -46,12 +48,14 @@ public class GrpcEventsService : Events.EventsBase
   /// <param name="taskWatcher">The task watcher for monitoring task events.</param>
   /// <param name="resultTable">The result table for managing results.</param>
   /// <param name="resultWatcher">The result watcher for monitoring result events.</param>
+  /// <param name="sessionTable">The session table, to refuse a session that does not exist.</param>
   /// <param name="meter">The metrics for function execution.</param>
   /// <param name="logger">The logger for logging information.</param>
   public GrpcEventsService(ITaskTable                                  taskTable,
                            ITaskWatcher                                taskWatcher,
                            IResultTable                                resultTable,
                            IResultWatcher                              resultWatcher,
+                           ISessionTable                               sessionTable,
                            FunctionExecutionMetrics<GrpcEventsService> meter,
                            ILogger<GrpcEventsService>                  logger)
   {
@@ -60,6 +64,7 @@ public class GrpcEventsService : Events.EventsBase
     taskWatcher_   = taskWatcher;
     resultTable_   = resultTable;
     resultWatcher_ = resultWatcher;
+    sessionTable_  = sessionTable;
     meter_         = meter;
   }
 
@@ -69,6 +74,12 @@ public class GrpcEventsService : Events.EventsBase
                                        ServerCallContext                              context)
   {
     using var measure = meter_.CountAndTime();
+
+    // Refuses a session that does not exist, rather than waiting for events that never come
+    await context.GetSessionAsync(sessionTable_,
+                                  request.SessionId)
+                 .ConfigureAwait(false);
+
     var wtg = new WatchToGrpc(taskTable_.Secondary,
                               taskWatcher_,
                               resultTable_.Secondary,

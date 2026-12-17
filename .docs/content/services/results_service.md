@@ -8,13 +8,18 @@ The following sequence diagram illustrates the internal interactions when creati
 sequenceDiagram
   participant c as Client
   participant cp as Control Plane
+  participant s as SessionsTable
   participant r as ResultsTable
 
   c ->>+ cp: Create Results
+  cp ->>+ s: Get session metadata
+  s -->>- cp: #
   cp ->>+ r: Insert Results Meta Data in Database
   r -->>- cp: #
   cp -->>- c: Created results metadata
 ```
+
+The session named by the request must exist: when it does not, the call fails with `NotFound` and no result is created.
 
 ## Create Results
 
@@ -24,10 +29,14 @@ The following sequence diagram illustrates the internal interactions when creati
 sequenceDiagram
   participant c as Client
   participant cp as Control Plane
+  participant s as SessionsTable
   participant o as ObjectStorage
   participant r as ResultsTable
 
   c ->>+ cp: Create Results
+  cp ->>+ s: Get session metadata
+  s -->>- cp: #
+
   cp ->>+ o: Upload data
   o -->>- cp: Results Opaque (in the storage) ID
 
@@ -36,6 +45,8 @@ sequenceDiagram
 
   cp -->>- c: Created results metadata
 ```
+
+The session named by the request must exist: when it does not, the call fails with `NotFound` before any data is stored.
 
 ## Upload Results Data
 
