@@ -29,6 +29,13 @@ namespace ArmoniK.Core.Common.gRPC.Validators;
 /// </summary>
 public class EventSubscriptionRequestValidator : AbstractValidator<EventSubscriptionRequest>
 {
+  /// <summary>
+  ///   Initializes a validator for <see cref="EventSubscriptionRequest" />
+  /// </summary>
+  public EventSubscriptionRequestValidator()
+    => RuleFor(request => request.SessionId)
+      .NotEmpty();
+
   /// <inheritdoc />
   public override ValidationResult Validate(ValidationContext<EventSubscriptionRequest> context)
   {
