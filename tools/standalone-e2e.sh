@@ -8,7 +8,8 @@
 # Usage: tools/standalone-e2e.sh htcmock|bench
 #
 # Environment:
-#   SLOTS          number of compute slots and workers (default: 2)
+#   SLOTS          number of compute slots and workers (default: 2; at most 9 with tcp)
+#   SOCKET_TYPE    channel between each agent and its worker: unixdomainsocket or tcp (default: unixdomainsocket)
 #   RUN_DIR        folder of the data and logs (default: a new temporary folder; keep it short, it holds the sockets)
 #   START_TIMEOUT  seconds to wait for the host and the slots to start (default: 120)
 #   CLIENT_TIMEOUT seconds to wait for the client (default: 600)
@@ -36,9 +37,23 @@ esac
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SLOTS="${SLOTS:-2}"
+SOCKET_TYPE="${SOCKET_TYPE:-unixdomainsocket}"
+SOCKET_TYPE="${SOCKET_TYPE,,}"
 RUN_DIR="${RUN_DIR:-$(mktemp -d)}"
 START_TIMEOUT="${START_TIMEOUT:-120}"
 CLIENT_TIMEOUT="${CLIENT_TIMEOUT:-600}"
+case "$SOCKET_TYPE" in
+  unixdomainsocket | tcp) ;;
+  *)
+    echo "SOCKET_TYPE must be unixdomainsocket or tcp, not '$SOCKET_TYPE'" >&2
+    exit 2
+    ;;
+esac
+# The TCP ports are 1<slot>080 and 1<slot>081: a slot index of two digits would give an invalid port
+if [ "$SOCKET_TYPE" = tcp ] && [ "$SLOTS" -gt 9 ]; then
+  echo "SLOTS must be at most 9 with tcp, not $SLOTS" >&2
+  exit 2
+fi
 DATA_DIR="$RUN_DIR/data"
 LOG_DIR="$RUN_DIR/logs"
 mkdir -p "$DATA_DIR" "$LOG_DIR"
@@ -70,14 +85,32 @@ if [ "${NO_BUILD:-0}" != 1 ]; then
   done
 fi
 
-worker_socket() { echo "$DATA_DIR/slot$1/worker.sock"; }
-agent_socket() { echo "$DATA_DIR/slot$1/agent.sock"; }
+# Environment of the worker of slot $1, its channels with its agent, into CHANNEL_ENV
+channel_env() {
+  if [ "$SOCKET_TYPE" = tcp ]; then
+    CHANNEL_ENV=(ComputePlane__WorkerChannel__Address="http://localhost:1${1}080"
+      ComputePlane__WorkerChannel__SocketType=Tcp
+      ComputePlane__AgentChannel__Address="http://localhost:1${1}081"
+      ComputePlane__AgentChannel__SocketType=Tcp)
+  else
+    CHANNEL_ENV=(ComputePlane__WorkerChannel__Address="$DATA_DIR/slot$1/worker.sock"
+      ComputePlane__WorkerChannel__SocketType=UnixDomainSocket
+      ComputePlane__AgentChannel__Address="$DATA_DIR/slot$1/agent.sock"
+      ComputePlane__AgentChannel__SocketType=UnixDomainSocket)
+  fi
+}
 
-echo "Starting the standalone host with $SLOTS slots, data in $DATA_DIR"
+HOST_ENV=(Standalone__Slots="$SLOTS" Standalone__DataFolder="$DATA_DIR")
+if [ "$SOCKET_TYPE" = tcp ]; then
+  HOST_ENV+=(Standalone__SocketType=Tcp
+    "Standalone__WorkerAddress=http://localhost:1{slot}080"
+    "Standalone__AgentAddress=http://localhost:1{slot}081")
+fi
+
+echo "Starting the standalone host with $SLOTS slots over $SOCKET_TYPE, data in $DATA_DIR"
 (
   cd "$ROOT/Standalone/src"
-  exec env Standalone__Slots="$SLOTS" Standalone__DataFolder="$DATA_DIR" \
-    dotnet run --no-build --no-launch-profile
+  exec env "${HOST_ENV[@]}" dotnet run --no-build --no-launch-profile
 ) >"$LOG_DIR/standalone.log" 2>&1 &
 PIDS+=($!)
 
@@ -86,11 +119,8 @@ for ((slot = 0; slot < SLOTS; slot++)); do
   mkdir -p "$DATA_DIR/slot$slot"
   (
     cd "$ROOT/$WORKER_PROJECT"
-    exec env ComputePlane__WorkerChannel__Address="$(worker_socket "$slot")" \
-      ComputePlane__WorkerChannel__SocketType=UnixDomainSocket \
-      ComputePlane__AgentChannel__Address="$(agent_socket "$slot")" \
-      ComputePlane__AgentChannel__SocketType=UnixDomainSocket \
-      dotnet run --no-build --no-launch-profile
+    channel_env "$slot"
+    exec env "${CHANNEL_ENV[@]}" dotnet run --no-build --no-launch-profile
   ) >"$LOG_DIR/worker$slot.log" 2>&1 &
   PIDS+=($!)
 done
