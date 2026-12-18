@@ -620,7 +620,7 @@ public class AgentTest
     var (id, size) = await holder.ObjectStorage.AddOrUpdateAsync(new ObjectData
                                                                  {
                                                                    ResultId  = "ResultId",
-                                                                   SessionId = "SessionId",
+                                                                   SessionId = holder.Session,
                                                                  },
                                                                  new List<byte[]>
                                                                    {
@@ -633,7 +633,7 @@ public class AgentTest
 
     await holder.ResultTable.Create(new List<Result>
                                     {
-                                      new("SessionId",
+                                      new(holder.Session,
                                           "ResourceData",
                                           "",
                                           "",
@@ -986,5 +986,210 @@ public class AgentTest
                                                           .TaskId,
                                                      CancellationToken.None),
                 Throws.TypeOf<TaskNotFoundException>());
+  }
+
+  private const string OtherSession = "OtherSession";
+  private const string OtherResult  = "OtherSessionResult";
+
+  /// <summary>
+  ///   Create a completed result, with data, in another session than the one of the task processed by the agent
+  /// </summary>
+  private static async Task CreateResultOfAnotherSession(AgentHolder holder)
+  {
+    var (id, size) = await holder.ObjectStorage.AddOrUpdateAsync(new ObjectData
+                                                                 {
+                                                                   ResultId  = OtherResult,
+                                                                   SessionId = OtherSession,
+                                                                 },
+                                                                 new List<ReadOnlyMemory<byte>>
+                                                                 {
+                                                                   Encoding.ASCII.GetBytes("Secret"),
+                                                                 }.ToAsyncEnumerable(),
+                                                                 CancellationToken.None)
+                                 .ConfigureAwait(false);
+
+    await holder.ResultTable.Create(new List<Result>
+                                    {
+                                      new(OtherSession,
+                                          OtherResult,
+                                          "",
+                                          "",
+                                          "",
+                                          "",
+                                          ResultStatus.Completed,
+                                          new List<string>(),
+                                          DateTime.UtcNow,
+                                          DateTime.UtcNow,
+                                          size,
+                                          id,
+                                          false),
+                                    })
+                .ConfigureAwait(false);
+  }
+
+  [Test]
+  public async Task GetResourceDataOfAnotherSessionShouldThrow()
+  {
+    using var holder = new AgentHolder();
+    await CreateResultOfAnotherSession(holder)
+      .ConfigureAwait(false);
+
+    // The folder is shared between the tests
+    File.Delete(Path.Combine(holder.Folder,
+                             OtherResult));
+
+    var exception = Assert.ThrowsAsync<RpcException>(() => holder.Agent.GetResourceData(holder.Token,
+                                                                                        OtherResult,
+                                                                                        CancellationToken.None));
+
+    Assert.That(exception!.StatusCode,
+                Is.EqualTo(StatusCode.NotFound));
+    Assert.That(File.Exists(Path.Combine(holder.Folder,
+                                         OtherResult)),
+                Is.False);
+  }
+
+  [Test]
+  [TestCase("payload")]
+  [TestCase("dataDependency")]
+  [TestCase("expectedOutput")]
+  public async Task SubmitTasksWithResultOfAnotherSessionShouldThrow(string use)
+  {
+    using var holder = new AgentHolder();
+    await CreateResultOfAnotherSession(holder)
+      .ConfigureAwait(false);
+
+    var payload = await holder.Agent.CreateResults(holder.Token,
+                                                   new[]
+                                                   {
+                                                     (new ResultCreationRequest(holder.Session,
+                                                                                "Payload"), new ReadOnlyMemory<byte>("Payload"u8.ToArray())),
+                                                   },
+                                                   CancellationToken.None)
+                              .ConfigureAwait(false);
+
+    var payloadId = use == "payload"
+                      ? OtherResult
+                      : payload.Single()
+                               .ResultId;
+    var expectedOutputs = use == "expectedOutput"
+                            ? new[]
+                              {
+                                OtherResult,
+                              }
+                            : Array.Empty<string>();
+    var dataDependencies = use == "dataDependency"
+                             ? new[]
+                               {
+                                 DataDependency1,
+                                 OtherResult,
+                               }
+                             : Array.Empty<string>();
+
+    var exception = Assert.ThrowsAsync<RpcException>(() => holder.Agent.SubmitTasks(new[]
+                                                                                    {
+                                                                                      new TaskSubmissionRequest(payloadId,
+                                                                                                                null,
+                                                                                                                expectedOutputs,
+                                                                                                                dataDependencies),
+                                                                                    },
+                                                                                    null,
+                                                                                    holder.Session,
+                                                                                    holder.Token,
+                                                                                    CancellationToken.None));
+
+    Assert.That(exception!.StatusCode,
+                Is.EqualTo(StatusCode.NotFound));
+
+    // The refused tasks are not submitted when the task completes
+    await holder.Agent.CreateResultsAndSubmitChildTasksAsync(CancellationToken.None)
+                .ConfigureAwait(false);
+
+    var otherResult = await holder.ResultTable.GetResult(OtherResult,
+                                                         CancellationToken.None)
+                                  .ConfigureAwait(false);
+    Assert.That(otherResult.DependentTasks,
+                Is.Empty);
+    Assert.That(holder.QueueStorage.Messages.SelectMany(pair => pair.Value),
+                Is.Empty);
+  }
+
+  [Test]
+  public async Task NotifyResultDataOfAnotherSessionShouldThrow()
+  {
+    using var holder = new AgentHolder();
+    await CreateResultOfAnotherSession(holder)
+      .ConfigureAwait(false);
+
+    await File.WriteAllBytesAsync(Path.Combine(holder.Folder,
+                                               OtherResult),
+                                  "Overwritten"u8.ToArray())
+              .ConfigureAwait(false);
+
+    var exception = Assert.ThrowsAsync<RpcException>(() => holder.Agent.NotifyResultData(holder.Token,
+                                                                                         new[]
+                                                                                         {
+                                                                                           ExpectedOutput1,
+                                                                                           OtherResult,
+                                                                                         },
+                                                                                         CancellationToken.None));
+
+    Assert.That(exception!.StatusCode,
+                Is.EqualTo(StatusCode.NotFound));
+
+    await holder.Agent.CreateResultsAndSubmitChildTasksAsync(CancellationToken.None)
+                .ConfigureAwait(false);
+
+    var otherResult = await holder.ResultTable.GetResult(OtherResult,
+                                                         CancellationToken.None)
+                                  .ConfigureAwait(false);
+    Assert.That(otherResult.CompletedBy,
+                Is.Empty);
+
+    var chunks = await holder.ObjectStorage.GetValuesAsync(otherResult.OpaqueId)
+                             .ToListAsync()
+                             .ConfigureAwait(false);
+    Assert.That(chunks.SelectMany(chunk => chunk),
+                Is.EqualTo("Secret"u8.ToArray()));
+  }
+
+  [Test]
+  public async Task CreateResultsInAnotherSessionShouldUseTheSessionOfTheTask()
+  {
+    using var holder = new AgentHolder();
+
+    var withData = await holder.Agent.CreateResults(holder.Token,
+                                                    new[]
+                                                    {
+                                                      (new ResultCreationRequest(OtherSession,
+                                                                                 "Result1"), new ReadOnlyMemory<byte>("Result1"u8.ToArray())),
+                                                    },
+                                                    CancellationToken.None)
+                               .ConfigureAwait(false);
+
+    var metadata = await holder.Agent.CreateResultsMetaData(holder.Token,
+                                                            new ResultCreationRequest[]
+                                                            {
+                                                              new(OtherSession,
+                                                                  "Result2"),
+                                                            },
+                                                            CancellationToken.None)
+                               .ConfigureAwait(false);
+
+    Assert.That(withData.Concat(metadata)
+                        .Select(result => result.SessionId),
+                Is.All.EqualTo(holder.Session));
+
+    await holder.Agent.CreateResultsAndSubmitChildTasksAsync(CancellationToken.None)
+                .ConfigureAwait(false);
+
+    foreach (var result in withData.Concat(metadata))
+    {
+      var stored = await holder.ResultTable.GetResult(result.ResultId,
+                                                      CancellationToken.None)
+                               .ConfigureAwait(false);
+      Assert.That(stored.SessionId,
+                  Is.EqualTo(holder.Session));
+    }
   }
 }
