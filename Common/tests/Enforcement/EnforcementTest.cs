@@ -470,6 +470,30 @@ public class MethodAuthorizationTest
                               "t1"),
                    ]),
                    Is.Null);
+
+  [Test]
+  public void AResultListingWithoutFilterNamesNothing()
+    => Assert.That(ListedResults(),
+                   Is.Null);
+
+  [Test]
+  public void AResultBranchNamingASessionAndAResultIsConfinedToTheSession()
+  {
+    var targets = ListedResults([
+      RawField(ResultRawEnumField.ResultId,
+               "r1"),
+      RawField(ResultRawEnumField.SessionId,
+               "s1"),
+    ])!;
+
+    Assert.That(targets.SessionIds,
+                Is.EquivalentTo(new[]
+                                {
+                                  "s1",
+                                }));
+    Assert.That(targets.ResultIds,
+                Is.Empty);
+  }
 }
 
 [TestFixture(TestOf = typeof(AuthorizationConfiguration))]
