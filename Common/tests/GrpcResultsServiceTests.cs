@@ -30,6 +30,7 @@ using ArmoniK.Core.Base.DataStructures;
 using ArmoniK.Core.Common.gRPC;
 using ArmoniK.Core.Common.gRPC.Convertors;
 using ArmoniK.Core.Common.gRPC.Services;
+using ArmoniK.Core.Common.Injection;
 using ArmoniK.Core.Common.Meter;
 using ArmoniK.Core.Common.Pollster;
 using ArmoniK.Core.Common.Storage;
@@ -71,6 +72,7 @@ public class GrpcResultsServiceTests
                                                                .AddScoped(typeof(FunctionExecutionMetrics<>))
                                                                .AddHttpClient()
                                                                .AddTransient<ICancelledTaskNotifier, HttpCancelledTaskNotifier>()
+                                                               .ValidateGrpcRequests()
                                                                .AddGrpc(options => options.Interceptors.Add<ExceptionInterceptor>()),
                                        builder => builder.UseRouting(),
                                        builder =>
@@ -160,9 +162,12 @@ public class GrpcResultsServiceTests
   }
 
   [Test]
-  [TestCase("")]
-  [TestCase("SessionThatDoesNotExist")]
-  public async Task CreateResultsMetaDataInMissingSessionShouldFail(string sessionId)
+  [TestCase("",
+            StatusCode.InvalidArgument)]
+  [TestCase("SessionThatDoesNotExist",
+            StatusCode.NotFound)]
+  public async Task CreateResultsMetaDataInMissingSessionShouldFail(string     sessionId,
+                                                                    StatusCode expected)
   {
     var resultClient = new Results.ResultsClient(channel_);
 
@@ -180,7 +185,7 @@ public class GrpcResultsServiceTests
                                                                             .ConfigureAwait(false));
 
     Assert.That(ex!.StatusCode,
-                Is.EqualTo(StatusCode.NotFound));
+                Is.EqualTo(expected));
 
     var created = await helper_!.GetRequiredService<IResultTable>()
                                 .GetResults(result => result.SessionId == sessionId,
@@ -192,9 +197,12 @@ public class GrpcResultsServiceTests
   }
 
   [Test]
-  [TestCase("")]
-  [TestCase("SessionThatDoesNotExist")]
-  public async Task CreateResultsInMissingSessionShouldFail(string sessionId)
+  [TestCase("",
+            StatusCode.InvalidArgument)]
+  [TestCase("SessionThatDoesNotExist",
+            StatusCode.NotFound)]
+  public async Task CreateResultsInMissingSessionShouldFail(string     sessionId,
+                                                            StatusCode expected)
   {
     var resultClient = new Results.ResultsClient(channel_);
 
@@ -213,7 +221,7 @@ public class GrpcResultsServiceTests
                                                                             .ConfigureAwait(false));
 
     Assert.That(ex!.StatusCode,
-                Is.EqualTo(StatusCode.NotFound));
+                Is.EqualTo(expected));
 
     var created = await helper_!.GetRequiredService<IResultTable>()
                                 .GetResults(result => result.SessionId == sessionId,

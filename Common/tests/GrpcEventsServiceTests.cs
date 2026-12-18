@@ -22,6 +22,7 @@ using ArmoniK.Api.gRPC.V1.Sessions;
 using ArmoniK.Core.Base;
 using ArmoniK.Core.Common.gRPC;
 using ArmoniK.Core.Common.gRPC.Services;
+using ArmoniK.Core.Common.Injection;
 using ArmoniK.Core.Common.Meter;
 using ArmoniK.Core.Common.Pollster;
 using ArmoniK.Core.Common.Storage;
@@ -59,6 +60,7 @@ public class GrpcEventsServiceTests
                                                                .AddScoped(typeof(FunctionExecutionMetrics<>))
                                                                .AddHttpClient()
                                                                .AddTransient<ICancelledTaskNotifier, HttpCancelledTaskNotifier>()
+                                                               .ValidateGrpcRequests()
                                                                .AddGrpc(options => options.Interceptors.Add<ExceptionInterceptor>()),
                                        builder => builder.UseRouting(),
                                        builder =>
@@ -106,9 +108,12 @@ public class GrpcEventsServiceTests
   private CreateSessionReply?   session_;
 
   [Test]
-  [TestCase("")]
-  [TestCase("SessionThatDoesNotExist")]
-  public void GetEventsOfMissingSessionShouldFail(string sessionId)
+  [TestCase("",
+            StatusCode.InvalidArgument)]
+  [TestCase("SessionThatDoesNotExist",
+            StatusCode.NotFound)]
+  public void GetEventsOfMissingSessionShouldFail(string     sessionId,
+                                                  StatusCode expected)
   {
     var eventsClient = new Events.EventsClient(channel_);
 
@@ -124,7 +129,7 @@ public class GrpcEventsServiceTests
                                               });
 
     Assert.That(ex!.StatusCode,
-                Is.EqualTo(StatusCode.NotFound));
+                Is.EqualTo(expected));
   }
 
   [Test]
