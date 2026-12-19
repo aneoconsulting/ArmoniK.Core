@@ -159,6 +159,7 @@ public static class ArmoniKPlanesExt
                .AddSingleton<IAgentHandler, AgentHandler>()
                .AddSingleton<DataPrefetcher>()
                .AddSingleton<MeterHolder>()
+               .AddSingleton<DataCacheMetrics>()
                .AddSingleton<AgentIdentifier>()
                .AddScoped(typeof(FunctionExecutionMetrics<>))
                .AddSingleton<ITaskProcessingChecker, TaskProcessingCheckerClient>()

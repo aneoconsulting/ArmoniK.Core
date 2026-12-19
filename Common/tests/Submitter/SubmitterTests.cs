@@ -36,6 +36,7 @@ using ArmoniK.Utils;
 using Google.Protobuf.WellKnownTypes;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 using NUnit.Framework;
 
@@ -633,8 +634,10 @@ public class SubmitterTests
                   Is.EqualTo(0));
       await TaskLifeCycleHelper.ResumeAsync(taskTable_!,
                                             sessionTable_!,
+                                            resultTable_!,
                                             pushQueueStorage_,
-                                            sessionData.SessionId)
+                                            sessionData.SessionId,
+                                            NullLogger.Instance)
                                .ConfigureAwait(false);
     }
 

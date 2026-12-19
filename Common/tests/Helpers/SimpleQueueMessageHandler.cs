@@ -16,6 +16,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -33,6 +34,11 @@ public class SimpleQueueMessageHandler : IQueueMessageHandler
   public Task Disposed
     => disposed_.Task;
 
+  /// <summary>
+  ///   Outputs declared through <see cref="SetOutputs" />, <c>null</c> when it was not called
+  /// </summary>
+  public IReadOnlyCollection<(string Id, long Size)>? Outputs { get; private set; }
+
   public ValueTask DisposeAsync()
   {
     disposed_.TrySetResult();
@@ -45,4 +51,7 @@ public class SimpleQueueMessageHandler : IQueueMessageHandler
   public string             TaskId            { get; set; }  = "";
   public QueueMessageStatus Status            { get; set; }
   public DateTime           ReceptionDateTime { get; init; } = DateTime.UtcNow;
+
+  public void SetOutputs(IReadOnlyCollection<(string Id, long Size)> outputs)
+    => Outputs = outputs;
 }

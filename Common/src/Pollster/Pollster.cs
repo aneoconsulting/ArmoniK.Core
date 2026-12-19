@@ -58,6 +58,7 @@ public class Pollster : IInitializable
   // Fields documentation
   private readonly ActivitySource             activitySource_;
   private readonly IAgentHandler              agentHandler_;
+  private readonly DataCacheMetrics           dataCacheMetrics_;
   private readonly DataPrefetcher             dataPrefetcher_;
   private readonly ExceptionManager           exceptionManager_;
   private readonly HealthCheckRecord          healthCheckRecord_;
@@ -111,6 +112,7 @@ public class Pollster : IInitializable
   /// <param name="messageReleaser">Service releasing the queue messages in background.</param>
   /// <param name="identifier">Identifier for the agent running the pollster.</param>
   /// <param name="meterHolder">Holder for metrics collection.</param>
+  /// <param name="dataCacheMetrics">Metrics of the data served by the cache or fetched from the object storage.</param>
   /// <param name="healthCheckRecord">Record for the health check of the application.</param>
   /// <param name="uuidGenerator">Generator of UUIDs</param>
   /// <exception cref="ArgumentOutOfRangeException">Thrown when message batch size is less than 1.</exception>
@@ -136,6 +138,7 @@ public class Pollster : IInitializable
                   QueueMessageReleaser       messageReleaser,
                   AgentIdentifier            identifier,
                   MeterHolder                meterHolder,
+                  DataCacheMetrics           dataCacheMetrics,
                   HealthCheckRecord          healthCheckRecord,
                   [FromKeyedServices(UuidServiceKey.Monotonic)]
                   IUuidGenerator uuidGenerator)
@@ -172,6 +175,7 @@ public class Pollster : IInitializable
     runningTaskQueue_      = runningTaskQueue;
     messageReleaser_       = messageReleaser;
     meterHolder_           = meterHolder;
+    dataCacheMetrics_      = dataCacheMetrics;
     submitterOptions_      = submitterOptions;
     healthCheckRecord_     = healthCheckRecord;
     uuidGenerator_         = uuidGenerator;
@@ -441,6 +445,7 @@ public class Pollster : IInitializable
                                               },
                                               exceptionManager_,
                                               new FunctionExecutionMetrics<TaskHandler>(meterHolder_),
+                                              dataCacheMetrics_,
                                               healthCheckRecord_,
                                               uuidGenerator_);
             pipeliningCounter_.Add(1);

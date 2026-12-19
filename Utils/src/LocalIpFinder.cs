@@ -22,7 +22,7 @@ using System.Net.Sockets;
 
 using JetBrains.Annotations;
 
-namespace ArmoniK.Core.Common.Utils;
+namespace ArmoniK.Core.Utils;
 
 /// <summary>
 ///   Helper to get local IP address.
