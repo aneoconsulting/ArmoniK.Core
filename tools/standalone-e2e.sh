@@ -8,7 +8,7 @@
 # Usage: tools/standalone-e2e.sh htcmock|bench
 #
 # Environment:
-#   SLOTS          number of compute slots and workers (default: 2; at most 9 with tcp)
+#   SLOTS          number of compute slots and workers (default: 2; at most 10 with tcp)
 #   SOCKET_TYPE    channel between each agent and its worker: unixdomainsocket or tcp (default: unixdomainsocket)
 #   RUN_DIR        folder of the data and logs (default: a new temporary folder; keep it short, it holds the sockets)
 #   START_TIMEOUT  seconds to wait for the host and the slots to start (default: 120)
@@ -49,9 +49,14 @@ case "$SOCKET_TYPE" in
     exit 2
     ;;
 esac
-# The TCP ports are 1<slot>080 and 1<slot>081: a slot index of two digits would give an invalid port
-if [ "$SOCKET_TYPE" = tcp ] && [ "$SLOTS" -gt 9 ]; then
-  echo "SLOTS must be at most 9 with tcp, not $SLOTS" >&2
+if ! [[ "$SLOTS" =~ ^[0-9]+$ ]] || [ "$SLOTS" -lt 1 ]; then
+  echo "SLOTS must be a positive integer, not '$SLOTS'" >&2
+  exit 2
+fi
+# The TCP ports are 1<slot>080 and 1<slot>081, slots being numbered from 0: a slot index of two digits would give
+# an invalid port
+if [ "$SOCKET_TYPE" = tcp ] && [ "$SLOTS" -gt 10 ]; then
+  echo "SLOTS must be at most 10 with tcp, not $SLOTS" >&2
   exit 2
 fi
 DATA_DIR="$RUN_DIR/data"

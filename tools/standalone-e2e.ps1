@@ -1,3 +1,5 @@
+#Requires -Version 7.4
+
 <#
 .SYNOPSIS
   End-to-end test of the standalone host (Standalone/src), for Windows.
@@ -10,7 +12,7 @@
   or when the standalone host logs an error.
 
   Environment:
-    SLOTS          number of compute slots and workers (default: 2; at most 9 with tcp)
+    SLOTS          number of compute slots and workers (default: 2; at most 10 with tcp)
     SOCKET_TYPE    channel between each agent and its worker: unixdomainsocket or tcp (default: unixdomainsocket)
     RUN_DIR        folder of the data and logs (default: a new temporary folder; keep it short, it holds the sockets)
     START_TIMEOUT  seconds to wait for the host and the slots to start (default: 120)
@@ -47,7 +49,11 @@ function Get-Setting([string] $Name, [string] $Default) {
 }
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$Slots = [int] (Get-Setting 'SLOTS' '2')
+$SlotsSetting = Get-Setting 'SLOTS' '2'
+$Slots = 0
+if (-not [int]::TryParse($SlotsSetting, [ref] $Slots) -or $Slots -lt 1) {
+  throw "SLOTS must be a positive integer, not '$SlotsSetting'"
+}
 $SocketType = (Get-Setting 'SOCKET_TYPE' 'unixdomainsocket').ToLowerInvariant()
 $RunDir = Get-Setting 'RUN_DIR' (Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName()))
 $StartTimeout = [int] (Get-Setting 'START_TIMEOUT' '120')
@@ -57,9 +63,10 @@ $NoBuild = (Get-Setting 'NO_BUILD' '0') -eq '1'
 if ($SocketType -notin 'unixdomainsocket', 'tcp') {
   throw "SOCKET_TYPE must be unixdomainsocket or tcp, not '$SocketType'"
 }
-# The TCP ports are 1<slot>080 and 1<slot>081: a slot index of two digits would give an invalid port
-if ($SocketType -eq 'tcp' -and $Slots -gt 9) {
-  throw "SLOTS must be at most 9 with tcp, not $Slots"
+# The TCP ports are 1<slot>080 and 1<slot>081, slots being numbered from 0: a slot index of two digits would give
+# an invalid port
+if ($SocketType -eq 'tcp' -and $Slots -gt 10) {
+  throw "SLOTS must be at most 10 with tcp, not $Slots"
 }
 
 $DataDir = Join-Path $RunDir 'data'
@@ -71,24 +78,12 @@ $DataDir = (Resolve-Path $DataDir).Path
 # its error output in $LogDir/<Name>.err.log. cmd.exe redirects the output: with the redirection of Start-Process,
 # every log line costs about a tick of the Windows timer (15.6 ms), which makes a run about 10 times slower.
 function Start-Project([string] $Project, [string] $Name, [hashtable] $Environment) {
-  $saved = @{}
-  foreach ($key in $Environment.Keys) {
-    $saved[$key] = [Environment]::GetEnvironmentVariable($key)
-    [Environment]::SetEnvironmentVariable($key, $Environment[$key])
-  }
-  try {
-    $command = 'dotnet run --no-build --no-launch-profile > "{0}" 2> "{1}"' -f (Join-Path $LogDir "$Name.log"), (Join-Path $LogDir "$Name.err.log")
-    $process = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $command `
-      -WorkingDirectory (Join-Path $Root $Project) -NoNewWindow -PassThru
-    # Keep a handle on the process, without which its exit code is lost once it exits
-    $null = $process.Handle
-    $process
-  }
-  finally {
-    foreach ($key in $saved.Keys) {
-      [Environment]::SetEnvironmentVariable($key, $saved[$key])
-    }
-  }
+  $command = 'dotnet run --no-build --no-launch-profile > "{0}" 2> "{1}"' -f (Join-Path $LogDir "$Name.log"), (Join-Path $LogDir "$Name.err.log")
+  $process = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $command `
+    -WorkingDirectory (Join-Path $Root $Project) -Environment $Environment -NoNewWindow -PassThru
+  # Keep a handle on the process, without which its exit code is lost once it exits
+  $null = $process.Handle
+  $process
 }
 
 # cmd.exe starts `dotnet run`, which starts the application as a child process: stop the whole tree

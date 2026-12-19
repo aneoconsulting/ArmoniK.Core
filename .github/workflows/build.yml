@@ -2295,6 +2295,7 @@ jobs:
     runs-on: ubuntu-latest
     name: Standalone host end-to-end (${{ matrix.worker }}, ${{ matrix.socket }})
     env:
+      SLOTS: 4
       SOCKET_TYPE: ${{ matrix.socket }}
     steps:
     - name: Checkout
@@ -2316,7 +2317,6 @@ jobs:
       if: ${{ matrix.worker == 'htcmock' }}
       timeout-minutes: 20
       env:
-        SLOTS: 4
         RUN_DIR: /tmp/standalone
         HtcMock__NTasks: 1000
         HtcMock__TotalCalculationTime: 00:00:00.100
@@ -2329,7 +2329,6 @@ jobs:
       if: ${{ matrix.worker == 'bench' }}
       timeout-minutes: 20
       env:
-        SLOTS: 4
         RUN_DIR: /tmp/standalone
         BenchOptions__NTasks: 1000
         BenchOptions__TaskDurationMs: 100
