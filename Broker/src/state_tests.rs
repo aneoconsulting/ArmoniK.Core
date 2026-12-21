@@ -243,6 +243,32 @@ fn lease_histograms_measure_from_dispatch_even_after_renewal() {
 }
 
 #[test]
+fn stats_cache_only_ages_for_one_second_from_the_first_read() {
+    let mut s = state();
+    enq(&mut s, "k", 1, 3, 0);
+    let c = s.node(&NodeDecl::default(), 0);
+    let d = s.pull(c, 3, 0);
+    let first = s.stats(0, None, 10);
+    assert_eq!(first.lease_ages.0[0], 3);
+
+    assert_eq!(ack1(&mut s, &d[0], 11), (1, 0));
+    assert_eq!(s.nack(vec![(tok(&d[1]), NackPolicy::Requeue)], 12), (1, 0));
+    let cached = s.stats(1, Some("k"), 1_009);
+    assert_eq!(cached.lease_ages.0, first.lease_ages.0);
+    assert_eq!((cached.in_flight, cached.ready), (1, 1));
+    assert_eq!(cached.lease_ends.ack.0[1], 1);
+    assert_eq!(cached.lease_ends.nack.0[1], 1);
+
+    // Reading the cached value must not postpone the refresh.
+    let fresh = s.stats(0, None, 1_010);
+    assert_eq!(fresh.lease_ages.0.iter().sum::<u64>(), 1);
+    assert_eq!(fresh.lease_ages.0[20], 1);
+    assert_eq!(ack1(&mut s, &d[2], 1_011), (1, 0));
+    assert_eq!(s.stats(0, None, 2_009).lease_ages.0, fresh.lease_ages.0);
+    assert_eq!(s.stats(0, None, 2_010).lease_ages.0, [0; 64]);
+}
+
+#[test]
 fn undelivered_pull_returns_to_the_head_unchanged() {
     let mut s = state();
     enq(&mut s, "k", 1, 3, 0);
@@ -961,7 +987,8 @@ proptest! {
         let mut acked = 0u64;
         let mut nacked = 0u64;
         let mut expired = 0u64;
-        let mut previous = s.stats(0, None, now).lease_ends;
+        let mut previous = s.stats(0, None, now);
+        let mut sampled_at = now;
         // Sleeping pulls: (deadline, answer).
         type Answer = oneshot::Receiver<Vec<Delivered>>;
         let mut sleeping: Vec<(u64, Answer)> = Vec::new();
@@ -1050,17 +1077,23 @@ proptest! {
             spent.extend(lost);
 
             let st = s.stats(0, None, now);
-            prop_assert_eq!(st.lease_ages.0.iter().sum::<u64>(), st.in_flight);
-            let ends = st.lease_ends;
+            if now - sampled_at >= 1_000 {
+                prop_assert_eq!(st.lease_ages.0.iter().sum::<u64>(), st.in_flight);
+                sampled_at = now;
+            } else {
+                prop_assert_eq!(st.lease_ages.0, previous.lease_ages.0);
+            }
+            let ends = &st.lease_ends;
+            let prev_ends = &previous.lease_ends;
             for (hist, prev, count) in [
-                (&ends.ack, &previous.ack, acked),
-                (&ends.nack, &previous.nack, nacked),
-                (&ends.expired, &previous.expired, expired),
+                (&ends.ack, &prev_ends.ack, acked),
+                (&ends.nack, &prev_ends.nack, nacked),
+                (&ends.expired, &prev_ends.expired, expired),
             ] {
                 prop_assert_eq!(hist.0.iter().sum::<u64>(), count);
                 prop_assert!(hist.0.iter().zip(&prev.0).all(|(new, old)| new >= old));
             }
-            previous = ends;
+            previous = st;
             s.check_alone();
         }
         prop_assert_eq!(s.held_for_tests().0, enqueued - acked);

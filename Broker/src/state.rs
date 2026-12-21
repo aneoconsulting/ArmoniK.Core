@@ -26,6 +26,8 @@ use crate::wheel::Wheel;
 pub const NIL: u32 = u32::MAX;
 /// Period of the scans that have no sorted deadline (key retention, mirrors, gauges).
 pub const SWEEP_MS: u64 = 1_000;
+/// Minimum interval between on-demand scans of outstanding leases.
+const LEASE_AGES_PERIOD_MS: u64 = 1_000;
 pub const LEVELS: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,6 +244,8 @@ pub struct PartitionState {
     oldest: u32,
     newest: u32,
     lease_ends: LeaseEnds,
+    lease_ages: Histogram,
+    next_lease_ages_ms: u64,
 
     nodes: Vec<Node>,
     free_nodes: Vec<u32>,
@@ -288,6 +292,8 @@ impl PartitionState {
             oldest: NIL,
             newest: NIL,
             lease_ends: LeaseEnds::default(),
+            lease_ages: Histogram::default(),
+            next_lease_ages_ms: 0,
             nodes: Vec::new(),
             free_nodes: Vec::new(),
             node_index: Map::default(),
@@ -1200,7 +1206,24 @@ impl PartitionState {
         }
     }
 
-    pub fn stats(&self, top: usize, key: Option<&str>, now: u64) -> PartitionStats {
+    // Bound the cost of frequent stats requests without scheduling scans on idle partitions.
+    fn refresh_lease_ages(&mut self, now: u64) {
+        if now < self.next_lease_ages_ms {
+            return;
+        }
+        self.lease_ages = Histogram::default();
+        let mut l = self.oldest;
+        while l != NIL {
+            let lease = &self.leases[l as usize];
+            self.lease_ages
+                .record(now.saturating_sub(lease.dispatched_ms));
+            l = lease.d_next;
+        }
+        self.next_lease_ages_ms = now.saturating_add(LEASE_AGES_PERIOD_MS);
+    }
+
+    pub fn stats(&mut self, top: usize, key: Option<&str>, now: u64) -> PartitionStats {
+        self.refresh_lease_ages(now);
         let live = || self.keys.iter().filter(|k| k.phase != Phase::Free);
         let mut s = PartitionStats {
             ready: live().map(|k| u64::from(k.ready)).sum(),
@@ -1213,14 +1236,8 @@ impl PartitionState {
             waiters: self.waiters.len() as u64,
             keys: Vec::new(),
             lease_ends: self.lease_ends.clone(),
-            lease_ages: Histogram::default(),
+            lease_ages: self.lease_ages.clone(),
         };
-        let mut l = self.oldest;
-        while l != NIL {
-            let lease = &self.leases[l as usize];
-            s.lease_ages.record(now.saturating_sub(lease.dispatched_ms));
-            l = lease.d_next;
-        }
         s.keys = match key {
             Some(name) => self
                 .key_index
