@@ -205,7 +205,7 @@ Same safety rule as the ack. Response `200`: `{ "applied": n, "ignored": m }`.
 
 | Route | Response |
 |---|---|
-| `GET /v1/partitions/{p}/stats?top=N&key=K` | `{ "ready": n, "in_flight": n, "delayed": n, "oldest_ready_age_ms": n, "waiters": n, "keys": [ { "key": "…", "ready": n, "in_flight": n, "delayed": n, "oldest_ready_age_ms": n } ] }` — `keys`: the key `K` if given, otherwise the `N` largest (10 by default) |
+| `GET /v1/partitions/{p}/stats?top=N&key=K` | `{ "ready": n, "in_flight": n, "delayed": n, "oldest_ready_age_ms": n, "waiters": n, "lease_ends": { "ack": […], "nack": […], "expired": […] }, "lease_ages": […], "keys": [ { "key": "…", "ready": n, "in_flight": n, "delayed": n, "oldest_ready_age_ms": n } ] }` — `keys`: the key `K` if given, otherwise the `N` largest (10 by default) |
 | `GET /v1/partitions/{p}/leases?limit=N` | `{ "leases": [ { "token", "task_id", "node_id", "dispatched_age_ms", "lease_expires_in_ms", "attempts" } ] }`, from the oldest delivered to the most recent |
 | `GET /v1/partitions/{p}/peek` | `{ "heads": [ { "key", "priority", "task_id" } ] }`: head of each non-empty key and priority pair, at most 1000 |
 | `GET /v1/messages/{token}` | `{ "state": "in-flight", "task_id", "partition", "node_id", "dispatched_age_ms", "attempts" }` or `{ "state": "stale" }` |
@@ -214,6 +214,27 @@ Same safety rule as the ack. Response `200`: `{ "applied": n, "ignored": m }`.
 | `GET /metrics` | Prometheus text format. Also served by the `health_listen` listener |
 
 An unknown partition read returns zero counters, not `404`.
+
+#### Lease histograms in `/stats`
+
+The partition actor takes one snapshot for the whole response. Neither `top` nor `key` filters
+the histograms. All four arrays contain exactly 64 unsigned 64-bit counts, all zero for an
+unknown partition. Time starts at dispatch and is measured in whole milliseconds. Renewing a
+lease moves its deadline without changing its start time.
+
+- `lease_ends.ack`, `lease_ends.nack` and `lease_ends.expired` count durations up to an applied
+  ack, an applied nack (any policy) or expiry processing by the broker, respectively. A cancelled
+  delivery never reached the client and a stale token settles no lease, so neither counts.
+  Each bucket is cumulative over time and monotone since partition creation. Counts reset on
+  broker restart (detectable by a change in `X-Broker-Epoch`) or `DELETE` of the partition.
+- `lease_ages` counts the current ages of all outstanding leases. Its sum equals `in_flight`.
+  These counts can decrease as leases age or end.
+
+For indices `0 <= i < 63`, the inclusive upper bound in milliseconds is
+`bound(i) = 10 × 2^(i div 3) × r^(i mod 3)`, where `div` is integer division and
+`r = 2^(1/3) ≈ 1.259921049894873`. Bucket 0 covers `[0, 10]` and buckets 1–62 cover
+`(bound(i-1), bound(i)]`. Bucket 63 has no upper limit and contains durations strictly above
+`bound(62)` (16,645,107 ms and up). Each observation contributes to exactly one bucket.
 
 ## 7. Token
 
