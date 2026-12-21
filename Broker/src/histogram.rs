@@ -1,7 +1,7 @@
 // This file is part of the ArmoniK project. Copyright (C) ANEO, 2021-2026.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Lease durations and ages share the autoscaler's millisecond grid.
+//! Millisecond grid defined in “Lease histograms in `/stats`” in `docs/protocol.md`.
 
 use serde::{Serialize, Serializer};
 
@@ -26,10 +26,12 @@ fn bucket(ms: u64) -> usize {
     BOUNDS.partition_point(|&upper| upper < ms)
 }
 
+/// 64 bucket counts for cumulative lease durations or a snapshot of current ages.
 #[derive(Clone, Debug)]
 pub struct Histogram(pub [u64; 64]);
 
 impl Histogram {
+    /// Count one observation in the bucket containing `ms`.
     pub fn record(&mut self, ms: u64) {
         self.0[bucket(ms)] += 1;
     }
@@ -47,6 +49,7 @@ impl Serialize for Histogram {
     }
 }
 
+/// Cumulative lease duration histograms by outcome since partition creation.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct LeaseEnds {
     pub ack: Histogram,
