@@ -209,6 +209,40 @@ fn vanished_waiter_returns_messages_at_the_head() {
 }
 
 #[test]
+fn lease_histograms_measure_from_dispatch_even_after_renewal() {
+    let mut s = state();
+    enq(&mut s, "k", 1, 3, 100);
+    let c = s.node(&NodeDecl::default(), 100);
+    let d = s.pull(c, 3, 100);
+    assert_eq!(
+        s.nack(vec![(tok(&d[0]), NackPolicy::Delay(500))], 111),
+        (1, 0)
+    );
+    assert!(s.renew(&[tok(&d[1])], 115).is_empty());
+    assert_eq!(s.stats(0, None, 120).lease_ages.0[3], 2);
+    assert_eq!(ack1(&mut s, &d[1], 120), (1, 0));
+
+    // The remaining lease expires when tick processes it at age 40 960 ms.
+    s.tick(41_060);
+    assert_eq!(ack1(&mut s, &d[2], 41_060), (0, 1));
+    assert_eq!(
+        s.nack(vec![(tok(&d[2]), NackPolicy::Requeue)], 41_060),
+        (0, 1)
+    );
+    let st = s.stats(0, None, 41_060);
+    assert_eq!(st.lease_ages.0, [0; 64]);
+    for (hist, i) in [
+        (st.lease_ends.ack, 3),
+        (st.lease_ends.nack, 1),
+        (st.lease_ends.expired, 36),
+    ] {
+        let mut expected = [0; 64];
+        expected[i] = 1;
+        assert_eq!(hist.0, expected);
+    }
+}
+
+#[test]
 fn undelivered_pull_returns_to_the_head_unchanged() {
     let mut s = state();
     enq(&mut s, "k", 1, 3, 0);
@@ -219,6 +253,10 @@ fn undelivered_pull_returns_to_the_head_unchanged() {
     s.undo_delivery(elected, 0);
     let st = s.stats(10, None, 0);
     assert_eq!((st.ready, st.in_flight), (3, 0));
+    assert_eq!(st.lease_ages.0, [0; 64]);
+    assert_eq!(st.lease_ends.ack.0, [0; 64]);
+    assert_eq!(st.lease_ends.nack.0, [0; 64]);
+    assert_eq!(st.lease_ends.expired.0, [0; 64]);
     let again = s.pull(c, 3, 0);
     assert_eq!(
         again
@@ -921,6 +959,9 @@ proptest! {
         let mut spent: Vec<Delivered> = Vec::new();
         let mut enqueued = 0u64;
         let mut acked = 0u64;
+        let mut nacked = 0u64;
+        let mut expired = 0u64;
+        let mut previous = s.stats(0, None, now).lease_ends;
         // Sleeping pulls: (deadline, answer).
         type Answer = oneshot::Receiver<Vec<Delivered>>;
         let mut sleeping: Vec<(u64, Answer)> = Vec::new();
@@ -944,7 +985,8 @@ proptest! {
                 Op::Nack(i, p) if !held.is_empty() => {
                     let d = held.remove(i as usize % held.len());
                     let policy = [NackPolicy::Requeue, NackPolicy::Delay(300), NackPolicy::Backoff][p as usize];
-                    s.nack(vec![(tok(&d), policy)], now);
+                    let (a, _) = s.nack(vec![(tok(&d), policy)], now);
+                    nacked += u64::from(a);
                     spent.push(d);
                 }
                 Op::Tick(dt) => {
@@ -1004,7 +1046,21 @@ proptest! {
             // Only Expire may lose one, which the assertions above check.
             let (alive, lost): (Vec<_>, Vec<_>) = held.drain(..).partition(|d| s.inspect(&tok(d), now).is_in_flight());
             held = alive;
+            expired += lost.len() as u64;
             spent.extend(lost);
+
+            let st = s.stats(0, None, now);
+            prop_assert_eq!(st.lease_ages.0.iter().sum::<u64>(), st.in_flight);
+            let ends = st.lease_ends;
+            for (hist, prev, count) in [
+                (&ends.ack, &previous.ack, acked),
+                (&ends.nack, &previous.nack, nacked),
+                (&ends.expired, &previous.expired, expired),
+            ] {
+                prop_assert_eq!(hist.0.iter().sum::<u64>(), count);
+                prop_assert!(hist.0.iter().zip(&prev.0).all(|(new, old)| new >= old));
+            }
+            previous = ends;
             s.check_alone();
         }
         prop_assert_eq!(s.held_for_tests().0, enqueued - acked);
