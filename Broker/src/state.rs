@@ -17,6 +17,7 @@ use crate::affinity::{self, Affinity, Outputs};
 use crate::config::Config;
 use crate::error::ApiError;
 use crate::hashing::Map;
+use crate::histogram::{Histogram, LeaseEnds};
 use crate::metrics::{Counters, Gauges, Globals};
 use crate::sleepers::Sleepers;
 use crate::token::Token;
@@ -166,6 +167,15 @@ pub struct PartitionStats {
     pub oldest_ready_age_ms: u64,
     pub waiters: u64,
     pub keys: Vec<KeyStats>,
+    pub lease_ends: LeaseEnds,
+    pub lease_ages: Histogram,
+}
+
+enum LeaseExit {
+    Ack,
+    Nack,
+    Expired,
+    Cancelled,
 }
 
 #[derive(Serialize, Debug)]
@@ -231,6 +241,7 @@ pub struct PartitionState {
     free_leases: Vec<u32>,
     oldest: u32,
     newest: u32,
+    lease_ends: LeaseEnds,
 
     nodes: Vec<Node>,
     free_nodes: Vec<u32>,
@@ -276,6 +287,7 @@ impl PartitionState {
             free_leases: Vec::new(),
             oldest: NIL,
             newest: NIL,
+            lease_ends: LeaseEnds::default(),
             nodes: Vec::new(),
             free_nodes: Vec::new(),
             node_index: Map::default(),
@@ -693,11 +705,19 @@ impl PartitionState {
 
     /// Takes a message out of the in-flight state: new generation, lease released,
     /// key counters updated. The caller then frees or places the slot. The dependencies
-    /// its delivery announced to the mirror of the node are confirmed when it `succeeded`,
+    /// its delivery announced to the mirror of the node are confirmed on ack,
     /// the node having fetched them to run it, and withdrawn otherwise.
-    fn leave_flight(&mut self, slot: u32, succeeded: bool, now: u64) {
+    fn leave_flight(&mut self, slot: u32, exit: LeaseExit, now: u64) {
         let l = self.records[slot as usize].lease;
-        let node = self.leases[l as usize].node;
+        let lease = &self.leases[l as usize];
+        let duration = now.saturating_sub(lease.dispatched_ms);
+        match exit {
+            LeaseExit::Ack => self.lease_ends.ack.record(duration),
+            LeaseExit::Nack => self.lease_ends.nack.record(duration),
+            LeaseExit::Expired => self.lease_ends.expired.record(duration),
+            LeaseExit::Cancelled => {}
+        }
+        let node = lease.node;
         if let Some(aff) = &self.records[slot as usize].affinity
             && let Some(m) = self
                 .nodes
@@ -705,7 +725,7 @@ impl PartitionState {
                 .and_then(|n| n.mirror.as_mut())
         {
             for (h, _) in aff.deps() {
-                if succeeded {
+                if matches!(exit, LeaseExit::Ack) {
                     m.insert(h);
                 } else if m.withdraw(h) {
                     Counters::add(&self.gauges.counters.mirror_withdrawn, 1);
@@ -963,7 +983,7 @@ impl PartitionState {
             let Some(slot) = Token::decode(&d.token).and_then(|t| self.in_flight_slot(&t)) else {
                 continue;
             };
-            self.leave_flight(slot, false, now);
+            self.leave_flight(slot, LeaseExit::Cancelled, now);
             let r = &mut self.records[slot as usize];
             r.attempts = r.attempts.saturating_sub(1);
             self.place(slot, NackPolicy::Requeue, true, now);
@@ -1000,7 +1020,7 @@ impl PartitionState {
                     m.insert(h);
                 }
             }
-            self.leave_flight(slot, true, now);
+            self.leave_flight(slot, LeaseExit::Ack, now);
             self.free_slot(slot);
             applied += 1;
         }
@@ -1016,7 +1036,7 @@ impl PartitionState {
                 ignored += 1;
                 continue;
             };
-            self.leave_flight(slot, false, now);
+            self.leave_flight(slot, LeaseExit::Nack, now);
             self.place(slot, policy, false, now);
             applied += 1;
         }
@@ -1053,7 +1073,7 @@ impl PartitionState {
         self.lease_wheel.expire(now, &mut expired);
         for l in expired.drain(..) {
             let slot = self.leases[l as usize].slot;
-            self.leave_flight(slot, false, now);
+            self.leave_flight(slot, LeaseExit::Expired, now);
             self.place(slot, NackPolicy::Backoff, false, now);
             Counters::add(&self.gauges.counters.expired, 1);
         }
@@ -1192,7 +1212,15 @@ impl PartitionState {
                 .map_or(0, |t| now.saturating_sub(t)),
             waiters: self.waiters.len() as u64,
             keys: Vec::new(),
+            lease_ends: self.lease_ends.clone(),
+            lease_ages: Histogram::default(),
         };
+        let mut l = self.oldest;
+        while l != NIL {
+            let lease = &self.leases[l as usize];
+            s.lease_ages.record(now.saturating_sub(lease.dispatched_ms));
+            l = lease.d_next;
+        }
         s.keys = match key {
             Some(name) => self
                 .key_index
