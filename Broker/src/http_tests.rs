@@ -148,6 +148,40 @@ async fn full_cycle_and_epoch_header() {
         (s, v["ready"].as_u64(), v["in_flight"].as_u64()),
         (StatusCode::OK, Some(0), Some(0))
     );
+    let ack = v["lease_ends"]["ack"].as_array().unwrap();
+    assert_eq!(ack.len(), 64);
+    assert_eq!(ack.iter().map(|n| n.as_u64().unwrap()).sum::<u64>(), 2);
+}
+
+#[tokio::test]
+async fn lease_histograms_are_zero_for_unknown_and_deleted_partitions() {
+    let (app, _) = app();
+    let path = "/v1/partitions/p/stats";
+    let zeros = json!(vec![0; 64]);
+    let (status, empty, _) = call(&app, Method::GET, path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty["lease_ages"], zeros);
+    for outcome in ["ack", "nack", "expired"] {
+        assert_eq!(empty["lease_ends"][outcome], zeros);
+    }
+
+    enqueue(&app, "p", "k", 1, &["t"]).await;
+    let (_, v) = pull(&app, "p", json!({})).await;
+    let token = &v["messages"][0]["token"];
+    let (_, held, _) = call(&app, Method::GET, path, None).await;
+    assert_ne!(held["lease_ages"], zeros);
+    call(
+        &app,
+        Method::POST,
+        "/v1/ack",
+        Some(json!({"items": [{"token": token}]})),
+    )
+    .await;
+    let (_, ended, _) = call(&app, Method::GET, path, None).await;
+    assert_ne!(ended["lease_ends"]["ack"], zeros);
+    call(&app, Method::DELETE, "/v1/partitions/p", None).await;
+    let (_, deleted, _) = call(&app, Method::GET, path, None).await;
+    assert_eq!(deleted, empty);
 }
 
 #[tokio::test]
