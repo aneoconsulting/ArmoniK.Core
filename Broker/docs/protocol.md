@@ -217,18 +217,21 @@ An unknown partition read returns zero counters, not `404`.
 
 #### Lease histograms in `/stats`
 
-The partition actor takes one snapshot for the whole response. Neither `top` nor `key` filters
-the histograms. All four arrays contain exactly 64 unsigned 64-bit counts, all zero for an
-unknown partition. Time starts at dispatch and is measured in whole milliseconds. Renewing a
-lease moves its deadline without changing its start time.
+Neither `top` nor `key` filters the partition histograms. All four arrays contain exactly 64
+unsigned 64-bit counts, all zero for an unknown partition. Time starts at dispatch and
+is measured in whole milliseconds. Renewing a lease moves its deadline without changing its start time.
 
 - `lease_ends.ack`, `lease_ends.nack` and `lease_ends.expired` count durations up to an applied
   ack, an applied nack (any policy) or expiry processing by the broker, respectively. A cancelled
   delivery never reached the client and a stale token settles no lease, so neither counts.
-  Each bucket is cumulative over time and monotone since partition creation. Counts reset on
+  The actor reads these cumulative, monotone counts on every request. Counts reset on
   broker restart (detectable by a change in `X-Broker-Epoch`) or `DELETE` of the partition.
-- `lease_ages` counts the current ages of all outstanding leases. Its sum equals `in_flight`.
-  These counts can decrease as leases age or end.
+- `lease_ages` is a snapshot of the ages of all outstanding leases. The partition actor scans
+  the leases on the first stats request and on the first request at least 1,000 ms after the
+  previous scan. All callers share the snapshot. Reads within that second reuse it without
+  extending its lifetime. The sum equals `in_flight` at sampling time. Between scans, ages
+  may lag the live `lease_ends` and `in_flight` by up to one second, so the sum can differ
+  from the returned `in_flight`. Deleting the partition discards its snapshot.
 
 For indices `0 <= i < 63`, the inclusive upper bound in milliseconds is
 `bound(i) = 10 × 2^(i div 3) × r^(i mod 3)`, where `div` is integer division and
