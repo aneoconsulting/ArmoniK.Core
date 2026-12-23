@@ -26,7 +26,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup just
-        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
         with:
           tool: just
 
@@ -54,7 +54,7 @@ jobs:
           filter: ${{ inputs.filter }}
 
       - name: Test Report
-        uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3
+        uses: dorny/test-reporter@14de1c42f731ff496d1e7aab59552145f4d84f13 # v3
         if: success() || failure()
         with:
           name: Test - ${{ matrix.os }} ${{ matrix.projects }}
@@ -117,7 +117,7 @@ jobs:
           filter: ${{ inputs.filter }}
 
       - name: Test Report
-        uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3
+        uses: dorny/test-reporter@14de1c42f731ff496d1e7aab59552145f4d84f13 # v3
         if: success() || failure()
         with:
           name: Test - ${{ matrix.queue }} ${{ matrix.projects }}
@@ -166,7 +166,7 @@ jobs:
           filter: ${{ inputs.filter }}
 
       - name: Test Report
-        uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3
+        uses: dorny/test-reporter@14de1c42f731ff496d1e7aab59552145f4d84f13 # v3
         if: success() || failure()
         with:
           name: Test - windows ${{ matrix.projects }}
