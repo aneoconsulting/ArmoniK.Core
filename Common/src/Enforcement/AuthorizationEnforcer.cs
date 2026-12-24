@@ -499,7 +499,8 @@ public class AuthorizationEnforcer
                                                                         ServerCallContext   context)
   {
     // A request naming nothing acts on nothing and reveals nothing, as an empty list of tasks to cancel: allowed,
-    // answered by the handler as without authorization. An empty id still names something, refused as absent.
+    // answered by the handler as without authorization. An empty session id names no session; an empty task or result
+    // id still names something, refused as absent.
     if (targets.NamesNothing)
     {
       Allow(service,

@@ -128,16 +128,25 @@ public sealed record RequestTargets
   public bool NamesNothing
     => SessionIds.Count == 0 && TaskIds.Count == 0 && ResultIds.Count == 0;
 
-  /// <summary>A request naming tasks and results within a session, or within none when it is null</summary>
+  /// <summary>A request naming tasks and results within a session, or within none when it is null or empty</summary>
+  /// <remarks>
+  ///   An empty session id names no session: the methods where the session is required refuse it earlier, in the
+  ///   validation of their request
+  /// </remarks>
   public static RequestTargets InSession(string?             sessionId,
                                          IEnumerable<string> taskIds,
                                          IEnumerable<string> resultIds)
-    => new(sessionId is null
-             ? []
-             : [sessionId],
-           sessionId,
-           taskIds,
-           resultIds);
+  {
+    var declared = string.IsNullOrEmpty(sessionId)
+                     ? null
+                     : sessionId;
+    return new RequestTargets(declared is null
+                                ? []
+                                : [declared],
+                              declared,
+                              taskIds,
+                              resultIds);
+  }
 
   /// <summary>A request naming one session</summary>
   public static RequestTargets OfSession(string sessionId)
@@ -154,9 +163,7 @@ public sealed record RequestTargets
   /// <summary>A request naming results, within a session unless it declares none or an empty one</summary>
   public static RequestTargets OfResults(string?             sessionId,
                                          IEnumerable<string> resultIds)
-    => InSession(string.IsNullOrEmpty(sessionId)
-                   ? null
-                   : sessionId,
+    => InSession(sessionId,
                  [],
                  resultIds);
 
@@ -471,11 +478,10 @@ public static class MethodAuthorization
                                                                                                     [(nameof(GrpcSubmitterService),
                                                                                                       nameof(GrpcSubmitterService.TryGetTaskOutput))] =
                                                                                                       OnRequest<TaskOutputRequest>(r => RequestTargets
-                                                                                                                                     .InSession(string
-                                                                                                                                                  .IsNullOrEmpty(r.Session)
-                                                                                                                                                  ? null
-                                                                                                                                                  : r.Session,
-                                                                                                                                                [r.TaskId],
+                                                                                                                                     .InSession(r.Session,
+                                                                                                                                                [
+                                                                                                                                                  r.TaskId,
+                                                                                                                                                ],
                                                                                                                                                 []),
                                                                                                                                    Permission.TaskRead),
                                                                                                     [(nameof(GrpcSubmitterService),

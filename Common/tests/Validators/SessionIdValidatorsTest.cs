@@ -17,6 +17,7 @@
 
 using System.Collections.Generic;
 
+using ArmoniK.Api.gRPC.V1;
 using ArmoniK.Api.gRPC.V1.Results;
 using ArmoniK.Api.gRPC.V1.Sessions;
 using ArmoniK.Core.Common.gRPC.Validators;
@@ -100,6 +101,12 @@ public class SessionIdValidatorsTest
                         SessionId = "session",
                       },
                       new CreateResultsRequest());
+    yield return Case(new SessionValidator(),
+                      new Session
+                      {
+                        Id = "session",
+                      },
+                      new Session());
   }
 
   [Test]
@@ -117,6 +124,6 @@ public class SessionIdValidatorsTest
                 Is.False);
     Assert.That(refused.Errors,
                 Has.Exactly(1)
-                   .Matches<ValidationFailure>(failure => failure.PropertyName == "SessionId"));
+                   .Matches<ValidationFailure>(failure => failure.PropertyName is "SessionId" or "Id"));
   }
 }
