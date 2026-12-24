@@ -17,6 +17,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Linq.Expressions;
 
@@ -43,53 +44,119 @@ public sealed record RequestFacts(Principal Caller,
                                   string?   Partition);
 
 /// <summary>
-///   One term of a condition. Terms are the closed set of forms of the access model
+///   What a condition reads: a field of the session, or a fact of the request or of the grant
 /// </summary>
-public abstract record Term
+public enum Field
 {
-  private protected Term()
+  /// <summary><c>session.owner</c>, a principal</summary>
+  SessionOwner,
+
+  /// <summary><c>session.createdUnder</c>, a list of principals</summary>
+  SessionCreatedUnder,
+
+  /// <summary><c>session.sharedWith</c>, a list of principals</summary>
+  SessionSharedWith,
+
+  /// <summary><c>session.delegatedTo</c>, a list of principals</summary>
+  SessionDelegatedTo,
+
+  /// <summary><c>request.caller</c>, a principal</summary>
+  RequestCaller,
+
+  /// <summary><c>request.partition</c>, a partition</summary>
+  RequestPartition,
+
+  /// <summary><c>grant.principal</c>, a principal</summary>
+  GrantPrincipal,
+}
+
+/// <summary>
+///   The type of an operand
+/// </summary>
+public enum OperandType
+{
+  /// <summary>A principal, compared with <c>==</c> or tested with <c>in</c></summary>
+  Principal,
+
+  /// <summary>A partition name, compared with <c>==</c></summary>
+  Partition,
+
+  /// <summary>A list of principals, on the right of <c>in</c></summary>
+  Principals,
+}
+
+/// <summary>
+///   The comparison of a term
+/// </summary>
+public enum Comparison
+{
+  /// <summary><c>==</c>: two values of the same type are equal</summary>
+  Equal,
+
+  /// <summary><c>in</c>: a principal belongs to a list of principals</summary>
+  In,
+}
+
+/// <summary>
+///   What an operand of a form is: a field, or a quoted value of a type
+/// </summary>
+/// <param name="Field">The field, null for a quoted value</param>
+/// <param name="Type">The type of the operand</param>
+public sealed record Slot(Field?      Field,
+                          OperandType Type)
+{
+  /// <summary>
+  ///   Render the slot: the field, or a quoted placeholder naming the type of the value, <c>"P"</c> for a principal
+  ///   and <c>"Q"</c> for a partition
+  /// </summary>
+  /// <returns>The text of the slot</returns>
+  public override string ToString()
+    => Field is
+       {
+       } field
+         ? FieldOperand.Names[field]
+         : Type == OperandType.Partition
+           ? "\"Q\""
+           : "\"P\"";
+}
+
+/// <summary>
+///   A form of the access model: the shape of a term
+/// </summary>
+/// <param name="Left">The left operand</param>
+/// <param name="Comparison">The comparison</param>
+/// <param name="Right">The right operand</param>
+public sealed record Form(Slot       Left,
+                          Comparison Comparison,
+                          Slot       Right)
+{
+  /// <inheritdoc />
+  public override string ToString()
+    => $"{Left} {Term.Symbol(Comparison)} {Right}";
+}
+
+/// <summary>
+///   An operand of a term: a field, a principal or a partition
+/// </summary>
+public abstract record Operand
+{
+  private protected Operand()
   {
   }
 
-  /// <summary>Whether the term reads the session</summary>
-  public abstract bool ReadsSession { get; }
+  /// <summary>What the operand is, as matched against the forms</summary>
+  public abstract Slot Slot { get; }
 
-  /// <summary>Whether the term reads the partition of the request</summary>
-  public bool ReadsPartition
-    => !ReadsSession;
-
-  /// <summary>
-  ///   Evaluate the term
-  /// </summary>
-  /// <param name="session">The session, null when the request resolves to none</param>
-  /// <param name="request">The request</param>
-  /// <param name="grantPrincipal">The principal of the grant being evaluated</param>
-  /// <returns>Whether the term holds</returns>
-  public abstract bool Eval(SessionFacts? session,
-                            RequestFacts  request,
-                            Principal     grantPrincipal);
+  /// <summary>The type of the operand</summary>
+  public OperandType Type
+    => Slot.Type;
 
   /// <summary>
-  ///   Render the term
+  ///   Render the operand
   /// </summary>
-  /// <param name="withLiterals">Whether literals are written, or replaced by <c>"?"</c></param>
-  /// <returns>The canonical text of the term</returns>
+  /// <param name="withLiterals">Whether quoted values are written, or replaced by <c>"?"</c></param>
+  /// <returns>The text of the operand</returns>
   public abstract string Render(bool withLiterals);
-
-  /// <summary>
-  ///   Build the expression over a stored session that holds when the term holds on it, for
-  ///   <see cref="SessionPredicate" />
-  /// </summary>
-  /// <param name="fields">Where the session fields live</param>
-  /// <param name="session">The parameter standing for the stored session</param>
-  /// <param name="caller">Value of the principal of the caller</param>
-  /// <param name="grantPrincipal">Value of the principal of the grant being evaluated</param>
-  /// <typeparam name="TSession">The stored session type</typeparam>
-  /// <returns>The boolean expression</returns>
-  internal abstract Expression SessionExpression<TSession>(SessionFields<TSession> fields,
-                                                           ParameterExpression     session,
-                                                           string                  caller,
-                                                           string                  grantPrincipal);
 
   /// <inheritdoc />
   public sealed override string ToString()
@@ -103,238 +170,342 @@ public abstract record Term
 }
 
 /// <summary>
-///   <c>session.owner == request.caller</c>
+///   An operand reading a field
 /// </summary>
-public sealed record OwnerIsCaller : Term
+/// <param name="Field">The field read</param>
+public sealed record FieldOperand(Field Field) : Operand
 {
-  /// <inheritdoc />
-  public override bool ReadsSession
-    => true;
+  /// <summary>The name of each field, as written in a condition</summary>
+  public static IReadOnlyDictionary<Field, string> Names { get; } = new Dictionary<Field, string>
+                                                                    {
+                                                                      [Field.SessionOwner]        = "session.owner",
+                                                                      [Field.SessionCreatedUnder] = "session.createdUnder",
+                                                                      [Field.SessionSharedWith]   = "session.sharedWith",
+                                                                      [Field.SessionDelegatedTo]  = "session.delegatedTo",
+                                                                      [Field.RequestCaller]       = "request.caller",
+                                                                      [Field.RequestPartition]    = "request.partition",
+                                                                      [Field.GrantPrincipal]      = "grant.principal",
+                                                                    };
 
   /// <inheritdoc />
-  public override bool Eval(SessionFacts? session,
-                            RequestFacts  request,
-                            Principal     grantPrincipal)
-    => session?.Owner is not null && session.Owner == request.Caller;
+  public override Slot Slot
+    => new(Field,
+           Field switch
+           {
+             Field.SessionCreatedUnder or Field.SessionSharedWith or Field.SessionDelegatedTo => OperandType.Principals,
+             Field.RequestPartition                                                           => OperandType.Partition,
+             _                                                                                => OperandType.Principal,
+           });
+
+  /// <summary>Whether the field is one of the session</summary>
+  public bool IsSessionField
+    => Field is Field.SessionOwner or Field.SessionCreatedUnder or Field.SessionSharedWith or Field.SessionDelegatedTo;
 
   /// <inheritdoc />
   public override string Render(bool withLiterals)
-    => "session.owner == request.caller";
-
-  /// <inheritdoc />
-  internal override Expression SessionExpression<TSession>(SessionFields<TSession> fields,
-                                                           ParameterExpression     session,
-                                                           string                  caller,
-                                                           string                  grantPrincipal)
-    => SessionPredicate.Equal(fields.Owner,
-                              session,
-                              caller);
+    => Names[Field];
 }
 
 /// <summary>
-///   <c>"P" in session.createdUnder</c>
+///   A principal written in a condition
 /// </summary>
-/// <param name="Principal">The principal written in the grant</param>
-public sealed record LiteralInCreatedUnder(Principal Principal) : Term
+/// <param name="Principal">The principal, normalized</param>
+public sealed record PrincipalOperand(Principal Principal) : Operand
 {
   /// <inheritdoc />
-  public override bool ReadsSession
-    => true;
-
-  /// <inheritdoc />
-  public override bool Eval(SessionFacts? session,
-                            RequestFacts  request,
-                            Principal     grantPrincipal)
-    => session is not null && session.CreatedUnder.Contains(Principal);
+  public override Slot Slot
+    => new(null,
+           OperandType.Principal);
 
   /// <inheritdoc />
   public override string Render(bool withLiterals)
-    => $"{Quote(Principal.Value, withLiterals)} in session.createdUnder";
-
-  /// <inheritdoc />
-  internal override Expression SessionExpression<TSession>(SessionFields<TSession> fields,
-                                                           ParameterExpression     session,
-                                                           string                  caller,
-                                                           string                  grantPrincipal)
-    => SessionPredicate.Contains(fields.CreatedUnder,
-                                 session,
-                                 Principal.Value);
+    => Quote(Principal.Value,
+             withLiterals);
 }
 
 /// <summary>
-///   <c>grant.principal in session.createdUnder</c>
+///   A partition written in a condition
 /// </summary>
-public sealed record GrantPrincipalInCreatedUnder : Term
+/// <param name="Name">The name of the partition, as written</param>
+public sealed record PartitionOperand(string Name) : Operand
 {
   /// <inheritdoc />
-  public override bool ReadsSession
-    => true;
-
-  /// <inheritdoc />
-  public override bool Eval(SessionFacts? session,
-                            RequestFacts  request,
-                            Principal     grantPrincipal)
-    => session is not null && session.CreatedUnder.Contains(grantPrincipal);
+  public override Slot Slot
+    => new(null,
+           OperandType.Partition);
 
   /// <inheritdoc />
   public override string Render(bool withLiterals)
-    => "grant.principal in session.createdUnder";
-
-  /// <inheritdoc />
-  internal override Expression SessionExpression<TSession>(SessionFields<TSession> fields,
-                                                           ParameterExpression     session,
-                                                           string                  caller,
-                                                           string                  grantPrincipal)
-    => SessionPredicate.Contains(fields.CreatedUnder,
-                                 session,
-                                 grantPrincipal);
+    => Quote(Name,
+             withLiterals);
 }
 
 /// <summary>
-///   <c>request.caller in session.sharedWith</c>
+///   One term of a condition: two operands and a comparison. Only the forms of the access model can be built, listed
+///   by <see cref="Forms" />
 /// </summary>
-public sealed record CallerInSharedWith : Term
+public sealed record Term
 {
-  /// <inheritdoc />
-  public override bool ReadsSession
-    => true;
+  private Term(Operand    left,
+               Comparison comparison,
+               Operand    right)
+  {
+    Left       = left;
+    Comparison = comparison;
+    Right      = right;
+  }
+
+  /// <summary>The forms of the access model</summary>
+  public static IReadOnlyList<Form> Forms { get; } =
+  [
+    new(Read(Field.SessionOwner),
+        Comparison.Equal,
+        Read(Field.RequestCaller)),
+    new(new Slot(null,
+                 OperandType.Principal),
+        Comparison.In,
+        Read(Field.SessionCreatedUnder)),
+    new(Read(Field.GrantPrincipal),
+        Comparison.In,
+        Read(Field.SessionCreatedUnder)),
+    new(Read(Field.RequestCaller),
+        Comparison.In,
+        Read(Field.SessionSharedWith)),
+    new(Read(Field.GrantPrincipal),
+        Comparison.In,
+        Read(Field.SessionSharedWith)),
+    new(Read(Field.RequestCaller),
+        Comparison.In,
+        Read(Field.SessionDelegatedTo)),
+    new(Read(Field.GrantPrincipal),
+        Comparison.In,
+        Read(Field.SessionDelegatedTo)),
+    new(Read(Field.RequestPartition),
+        Comparison.Equal,
+        new Slot(null,
+                 OperandType.Partition)),
+  ];
+
+  /// <summary>The left operand</summary>
+  public Operand Left { get; }
+
+  /// <summary>The comparison</summary>
+  public Comparison Comparison { get; }
+
+  /// <summary>The right operand</summary>
+  public Operand Right { get; }
+
+  /// <summary>The form of the term</summary>
+  public Form Form
+    => new(Left.Slot,
+           Comparison,
+           Right.Slot);
+
+  /// <summary>The operands, left then right</summary>
+  public IEnumerable<Operand> Operands
+    => [Left, Right];
+
+  /// <summary>Whether the term reads the session</summary>
+  public bool ReadsSession
+    => Operands.Any(operand => operand is FieldOperand
+                                          {
+                                            IsSessionField: true,
+                                          });
+
+  /// <summary>Whether the term reads the partition of the request</summary>
+  public bool ReadsPartition
+    => Reads(Field.RequestPartition);
+
+  /// <summary>
+  ///   Build a term, when it has one of the forms of the access model
+  /// </summary>
+  /// <param name="left">The left operand</param>
+  /// <param name="comparison">The comparison</param>
+  /// <param name="right">The right operand</param>
+  /// <returns>The term, null when it has none of the forms of <see cref="Forms" /></returns>
+  public static Term? Create(Operand    left,
+                             Comparison comparison,
+                             Operand    right)
+  {
+    var term = new Term(left,
+                        comparison,
+                        right);
+    return Forms.Contains(term.Form)
+             ? term
+             : null;
+  }
+
+  /// <summary>The symbol of a comparison, as written in a condition</summary>
+  /// <param name="comparison">The comparison</param>
+  /// <returns><c>==</c> or <c>in</c></returns>
+  public static string Symbol(Comparison comparison)
+    => comparison == Comparison.Equal
+         ? "=="
+         : "in";
+
+  /// <summary>Whether the term reads a field</summary>
+  /// <param name="field">The field</param>
+  /// <returns>Whether one of the operands is <paramref name="field" /></returns>
+  public bool Reads(Field field)
+    => Operands.Any(operand => operand is FieldOperand reading && reading.Field == field);
+
+  /// <summary>
+  ///   Evaluate the term
+  /// </summary>
+  /// <param name="session">The session, null when the request resolves to none</param>
+  /// <param name="request">The request</param>
+  /// <param name="grantPrincipal">The principal of the grant being evaluated</param>
+  /// <returns>
+  ///   Whether the term holds; a term reading a value that is absent, such as the owner of a session recorded without
+  ///   one, does not hold
+  /// </returns>
+  public bool Eval(SessionFacts? session,
+                   RequestFacts  request,
+                   Principal     grantPrincipal)
+  {
+    var left = ValueOf(Left,
+                       session,
+                       request,
+                       grantPrincipal);
+    return left is not null && Comparison switch
+                               {
+                                 Comparison.Equal => string.Equals(left,
+                                                                   ValueOf(Right,
+                                                                           session,
+                                                                           request,
+                                                                           grantPrincipal),
+                                                                   StringComparison.Ordinal),
+                                 Comparison.In => PrincipalsOf(Right,
+                                                               session)
+                                                    ?.Any(principal => string.Equals(principal.Value,
+                                                                                     left,
+                                                                                     StringComparison.Ordinal)) ?? false,
+                                 _ => throw new UnreachableException($"Unknown comparison {Comparison}"),
+                               };
+  }
+
+  /// <summary>
+  ///   Render the term
+  /// </summary>
+  /// <param name="withLiterals">Whether quoted values are written, or replaced by <c>"?"</c></param>
+  /// <returns>The canonical text of the term</returns>
+  public string Render(bool withLiterals)
+    => $"{Left.Render(withLiterals)} {Symbol(Comparison)} {Right.Render(withLiterals)}";
+
+  /// <summary>
+  ///   Build the expression over a stored session that holds when the term holds on it, for
+  ///   <see cref="SessionPredicate" />
+  /// </summary>
+  /// <param name="fields">Where the session fields live</param>
+  /// <param name="session">The parameter standing for the stored session</param>
+  /// <param name="caller">Value of the principal of the caller</param>
+  /// <param name="grantPrincipal">Value of the principal of the grant being evaluated</param>
+  /// <typeparam name="TSession">The stored session type</typeparam>
+  /// <returns>The boolean expression; a term reading no session field holds on no session</returns>
+  internal Expression SessionExpression<TSession>(SessionFields<TSession> fields,
+                                                  ParameterExpression     session,
+                                                  string                  caller,
+                                                  string                  grantPrincipal)
+  {
+    // In every form reading the session, the session field is on the right of 'in' or on the left of '=='
+    if (Right is FieldOperand
+                 {
+                   IsSessionField: true,
+                 } list)
+    {
+      return SessionPredicate.Contains(ListSelector(fields,
+                                                    list.Field),
+                                       session,
+                                       StoredValueOf(Left,
+                                                     caller,
+                                                     grantPrincipal));
+    }
+
+    if (Left is FieldOperand
+                {
+                  Field: Field.SessionOwner,
+                })
+    {
+      return SessionPredicate.Equal(fields.Owner,
+                                    session,
+                                    StoredValueOf(Right,
+                                                  caller,
+                                                  grantPrincipal));
+    }
+
+    // The partition of the request is not stored with the session
+    return Expression.Constant(false);
+  }
 
   /// <inheritdoc />
-  public override bool Eval(SessionFacts? session,
-                            RequestFacts  request,
-                            Principal     grantPrincipal)
-    => session is not null && session.SharedWith.Contains(request.Caller);
+  public override string ToString()
+    => Render(true);
 
-  /// <inheritdoc />
-  public override string Render(bool withLiterals)
-    => "request.caller in session.sharedWith";
+  private static Slot Read(Field field)
+    => new FieldOperand(field).Slot;
 
-  /// <inheritdoc />
-  internal override Expression SessionExpression<TSession>(SessionFields<TSession> fields,
-                                                           ParameterExpression     session,
-                                                           string                  caller,
-                                                           string                  grantPrincipal)
-    => SessionPredicate.Contains(fields.SharedWith,
-                                 session,
-                                 caller);
-}
+  // The value of a principal or a partition, null when absent
+  private static string? ValueOf(Operand       operand,
+                                 SessionFacts? session,
+                                 RequestFacts  request,
+                                 Principal     grantPrincipal)
+    => operand switch
+       {
+         PrincipalOperand principal => principal.Principal.Value,
+         PartitionOperand partition => partition.Name,
+         FieldOperand field => field.Field switch
+                               {
+                                 Field.SessionOwner     => session?.Owner?.Value,
+                                 Field.RequestCaller    => request.Caller.Value,
+                                 Field.RequestPartition => request.Partition,
+                                 Field.GrantPrincipal   => grantPrincipal.Value,
+                                 _                      => throw NotOfType(operand),
+                               },
+         _ => throw NotOfType(operand),
+       };
 
-/// <summary>
-///   <c>request.caller in session.delegatedTo</c>
-/// </summary>
-public sealed record CallerInDelegatedTo : Term
-{
-  /// <inheritdoc />
-  public override bool ReadsSession
-    => true;
+  // A list of principals, null when the request resolves to no session
+  private static IReadOnlyCollection<Principal>? PrincipalsOf(Operand       operand,
+                                                              SessionFacts? session)
+    => (operand as FieldOperand)?.Field switch
+       {
+         Field.SessionCreatedUnder => session?.CreatedUnder,
+         Field.SessionSharedWith   => session?.SharedWith,
+         Field.SessionDelegatedTo  => session?.DelegatedTo,
+         _                         => throw NotOfType(operand),
+       };
 
-  /// <inheritdoc />
-  public override bool Eval(SessionFacts? session,
-                            RequestFacts  request,
-                            Principal     grantPrincipal)
-    => session is not null && session.DelegatedTo.Contains(request.Caller);
+  // The value a stored session is compared with: a principal written in the condition, or that of the caller or of the grant
+  private static string StoredValueOf(Operand operand,
+                                      string  caller,
+                                      string  grantPrincipal)
+    => operand switch
+       {
+         PrincipalOperand principal => principal.Principal.Value,
+         FieldOperand
+         {
+           Field: Field.RequestCaller,
+         } => caller,
+         FieldOperand
+         {
+           Field: Field.GrantPrincipal,
+         } => grantPrincipal,
+         _ => throw NotOfType(operand),
+       };
 
-  /// <inheritdoc />
-  public override string Render(bool withLiterals)
-    => "request.caller in session.delegatedTo";
+  private static Expression<Func<TSession, IEnumerable<string>>> ListSelector<TSession>(SessionFields<TSession> fields,
+                                                                                        Field                   field)
+    => field switch
+       {
+         Field.SessionCreatedUnder => fields.CreatedUnder,
+         Field.SessionSharedWith   => fields.SharedWith,
+         Field.SessionDelegatedTo  => fields.DelegatedTo,
+         _                         => throw new UnreachableException($"{field} is not a list of the session"),
+       };
 
-  /// <inheritdoc />
-  internal override Expression SessionExpression<TSession>(SessionFields<TSession> fields,
-                                                           ParameterExpression     session,
-                                                           string                  caller,
-                                                           string                  grantPrincipal)
-    => SessionPredicate.Contains(fields.DelegatedTo,
-                                 session,
-                                 caller);
-}
-
-/// <summary>
-///   <c>grant.principal in session.sharedWith</c>
-/// </summary>
-public sealed record GrantPrincipalInSharedWith : Term
-{
-  /// <inheritdoc />
-  public override bool ReadsSession
-    => true;
-
-  /// <inheritdoc />
-  public override bool Eval(SessionFacts? session,
-                            RequestFacts  request,
-                            Principal     grantPrincipal)
-    => session is not null && session.SharedWith.Contains(grantPrincipal);
-
-  /// <inheritdoc />
-  public override string Render(bool withLiterals)
-    => "grant.principal in session.sharedWith";
-
-  /// <inheritdoc />
-  internal override Expression SessionExpression<TSession>(SessionFields<TSession> fields,
-                                                           ParameterExpression     session,
-                                                           string                  caller,
-                                                           string                  grantPrincipal)
-    => SessionPredicate.Contains(fields.SharedWith,
-                                 session,
-                                 grantPrincipal);
-}
-
-/// <summary>
-///   <c>grant.principal in session.delegatedTo</c>
-/// </summary>
-public sealed record GrantPrincipalInDelegatedTo : Term
-{
-  /// <inheritdoc />
-  public override bool ReadsSession
-    => true;
-
-  /// <inheritdoc />
-  public override bool Eval(SessionFacts? session,
-                            RequestFacts  request,
-                            Principal     grantPrincipal)
-    => session is not null && session.DelegatedTo.Contains(grantPrincipal);
-
-  /// <inheritdoc />
-  public override string Render(bool withLiterals)
-    => "grant.principal in session.delegatedTo";
-
-  /// <inheritdoc />
-  internal override Expression SessionExpression<TSession>(SessionFields<TSession> fields,
-                                                           ParameterExpression     session,
-                                                           string                  caller,
-                                                           string                  grantPrincipal)
-    => SessionPredicate.Contains(fields.DelegatedTo,
-                                 session,
-                                 grantPrincipal);
-}
-
-/// <summary>
-///   <c>request.partition == "Q"</c>
-/// </summary>
-/// <param name="Partition">The partition written in the grant</param>
-public sealed record PartitionIs(string Partition) : Term
-{
-  /// <inheritdoc />
-  public override bool ReadsSession
-    => false;
-
-  /// <inheritdoc />
-  public override bool Eval(SessionFacts? session,
-                            RequestFacts  request,
-                            Principal     grantPrincipal)
-    => request.Partition is not null && string.Equals(request.Partition,
-                                                      Partition,
-                                                      StringComparison.Ordinal);
-
-  /// <inheritdoc />
-  public override string Render(bool withLiterals)
-    => $"request.partition == {Quote(Partition, withLiterals)}";
-
-  /// <inheritdoc />
-  /// <remarks>The partition of the request is not stored with the session: the term holds on no session.</remarks>
-  internal override Expression SessionExpression<TSession>(SessionFields<TSession> fields,
-                                                           ParameterExpression     session,
-                                                           string                  caller,
-                                                           string                  grantPrincipal)
-    => Expression.Constant(false);
+  // Unreachable for a term built by Create: every form gives each operand the type its position reads
+  private static UnreachableException NotOfType(Operand operand)
+    => new($"{operand} is not of the type its position in the term reads");
 }
 
 /// <summary>
@@ -362,6 +533,12 @@ public sealed class Condition : IEquatable<Condition>
   /// <summary>Whether a term reads the partition of the request</summary>
   public bool ReadsPartition
     => Terms.Any(term => term.ReadsPartition);
+
+  /// <summary>The partitions written in the terms reading the partition of the request</summary>
+  public IEnumerable<string> Partitions
+    => Terms.SelectMany(term => term.Operands)
+            .OfType<PartitionOperand>()
+            .Select(partition => partition.Name);
 
   /// <inheritdoc />
   public bool Equals(Condition? other)

@@ -359,8 +359,7 @@ public sealed class DecisionEngine
 
     return new PartitionFilter(false,
                                grants.Where(grant => !grant.Condition.ReadsSession)
-                                     .SelectMany(grant => grant.Condition.Terms.OfType<PartitionIs>())
-                                     .Select(term => term.Partition)
+                                     .SelectMany(grant => grant.Condition.Partitions)
                                      .ToHashSet(StringComparer.Ordinal));
   }
 
