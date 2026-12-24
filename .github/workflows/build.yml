@@ -2289,8 +2289,21 @@ jobs:
         worker:
           - htcmock
           - bench
-    runs-on: ubuntu-latest
-    name: Standalone host end-to-end (${{ matrix.worker }})
+        socket:
+          - unixdomainsocket
+          - tcp
+        os:
+          - ubuntu-latest
+          - windows-latest
+    runs-on: ${{ matrix.os }}
+    name: Standalone host end-to-end (${{ matrix.os }}, ${{ matrix.worker }}, ${{ matrix.socket }})
+    # On Windows, bash is the one of Git for Windows
+    defaults:
+      run:
+        shell: bash
+    env:
+      SLOTS: 4
+      SOCKET_TYPE: ${{ matrix.socket }}
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -2311,8 +2324,7 @@ jobs:
       if: ${{ matrix.worker == 'htcmock' }}
       timeout-minutes: 20
       env:
-        SLOTS: 4
-        RUN_DIR: /tmp/standalone
+        RUN_DIR: ${{ runner.temp }}/standalone
         HtcMock__NTasks: 1000
         HtcMock__TotalCalculationTime: 00:00:00.100
         HtcMock__DataSize: 1
@@ -2324,8 +2336,7 @@ jobs:
       if: ${{ matrix.worker == 'bench' }}
       timeout-minutes: 20
       env:
-        SLOTS: 4
-        RUN_DIR: /tmp/standalone
+        RUN_DIR: ${{ runner.temp }}/standalone
         BenchOptions__NTasks: 1000
         BenchOptions__TaskDurationMs: 100
         BenchOptions__PayloadSize: 1
@@ -2337,8 +2348,8 @@ jobs:
       if: ${{ always() }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
-        name: standalone-${{ matrix.worker }}-logs
-        path: /tmp/standalone/logs/
+        name: standalone-${{ matrix.os }}-${{ matrix.worker }}-${{ matrix.socket }}-logs
+        path: ${{ runner.temp }}/standalone/logs/
         retention-days: 5
 
   canMerge:
