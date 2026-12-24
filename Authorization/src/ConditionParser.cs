@@ -17,6 +17,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace ArmoniK.Core.Authorization;
 
@@ -30,28 +31,11 @@ namespace ArmoniK.Core.Authorization;
 /// </remarks>
 internal static class ConditionParser
 {
-  private const string SessionOwner        = "session.owner";
-  private const string SessionCreatedUnder = "session.createdUnder";
-  private const string SessionSharedWith   = "session.sharedWith";
-  private const string SessionDelegatedTo  = "session.delegatedTo";
-  private const string RequestCaller       = "request.caller";
-  private const string RequestPartition    = "request.partition";
-  private const string GrantPrincipal      = "grant.principal";
+  private static readonly Dictionary<string, Field> Fields = FieldOperand.Names.ToDictionary(name => name.Value,
+                                                                                             name => name.Key);
 
-  private const string SupportedForms = "session.owner == request.caller, \"P\" in session.createdUnder, grant.principal in session.createdUnder, "            +
-                                        "request.caller in session.sharedWith, grant.principal in session.sharedWith, request.caller in session.delegatedTo, " +
-                                        "grant.principal in session.delegatedTo, request.partition == \"Q\"";
-
-  private static readonly Dictionary<string, bool> AttributeIsList = new()
-                                                                     {
-                                                                       [SessionOwner]        = false,
-                                                                       [SessionCreatedUnder] = true,
-                                                                       [SessionSharedWith]   = true,
-                                                                       [SessionDelegatedTo]  = true,
-                                                                       [RequestCaller]       = false,
-                                                                       [RequestPartition]    = false,
-                                                                       [GrantPrincipal]      = false,
-                                                                     };
+  private static readonly string SupportedForms = string.Join(", ",
+                                                              Term.Forms);
 
   public static Condition Parse(string text)
   {
@@ -102,56 +86,107 @@ internal static class ConditionParser
       throw new InvalidConditionException($"Expected '==' or 'in' after '{left.Text}', found '{op.Text}'");
     }
 
-    var leftIsList  = OperandIsList(left);
-    var rightIsList = OperandIsList(right);
+    var text = $"{Display(left)} {op.Text} {Display(right)}";
+    var comparison = op.Kind == TokenKind.Equal
+                       ? Comparison.Equal
+                       : Comparison.In;
+    var leftField  = ParseField(left);
+    var rightField = ParseField(right);
 
-    if (op.Kind == TokenKind.Equal && (leftIsList || rightIsList))
+    // A quoted value takes the type the other operand gives it: that of the value it is compared with, or the type of
+    // the elements of the list it is tested in
+    var leftType = leftField?.Type ?? (comparison, rightField?.Type) switch
+                                      {
+                                        (Comparison.Equal, var type)            => type,
+                                        (Comparison.In, OperandType.Principals) => OperandType.Principal,
+                                        _                                       => null,
+                                      };
+    var rightType = rightField?.Type ?? (comparison == Comparison.Equal
+                                           ? leftField?.Type
+                                           : null);
+
+    if (comparison == Comparison.Equal && (leftType == OperandType.Principals || rightType == OperandType.Principals))
     {
       throw new InvalidConditionException($"'{left.Text} == {right.Text}' compares a value with a list: use 'in' to test membership");
     }
 
-    if (op.Kind == TokenKind.In && (leftIsList || !rightIsList))
+    if (comparison == Comparison.In && (leftType == OperandType.Principals || rightType != OperandType.Principals))
     {
       throw new InvalidConditionException($"'{left.Text} in {right.Text}' needs a value on the left and a list on the right");
     }
 
-    return (left.Kind, left.Text, op.Kind, right.Kind, right.Text) switch
-           {
-             (TokenKind.Identifier, SessionOwner, TokenKind.Equal, TokenKind.Identifier, RequestCaller) => new OwnerIsCaller(),
-             (TokenKind.String, var p, TokenKind.In, TokenKind.Identifier, SessionCreatedUnder) => new LiteralInCreatedUnder(ParsePrincipal(p)),
-             (TokenKind.Identifier, GrantPrincipal, TokenKind.In, TokenKind.Identifier, SessionCreatedUnder) => new GrantPrincipalInCreatedUnder(),
-             (TokenKind.Identifier, RequestCaller, TokenKind.In, TokenKind.Identifier, SessionSharedWith) => new CallerInSharedWith(),
-             (TokenKind.Identifier, RequestCaller, TokenKind.In, TokenKind.Identifier, SessionDelegatedTo) => new CallerInDelegatedTo(),
-             (TokenKind.Identifier, GrantPrincipal, TokenKind.In, TokenKind.Identifier, SessionSharedWith) => new GrantPrincipalInSharedWith(),
-             (TokenKind.Identifier, GrantPrincipal, TokenKind.In, TokenKind.Identifier, SessionDelegatedTo) => new GrantPrincipalInDelegatedTo(),
-             (TokenKind.Identifier, RequestPartition, TokenKind.Equal, TokenKind.String, var q) => new PartitionIs(q),
-             _ => throw new InvalidConditionException($"'{Display(left)} {op.Text} {Display(right)}' is not a supported form; supported forms are: {SupportedForms}"),
-           };
+    if (comparison == Comparison.Equal && leftType is
+        {
+        } l && rightType is
+        {
+        } r && l != r)
+    {
+      throw new InvalidConditionException($"'{text}' compares {Describe(l)} with {Describe(r)}");
+    }
+
+    if (comparison == Comparison.In && leftType is not (null or OperandType.Principal))
+    {
+      throw new InvalidConditionException($"'{text}' tests whether {Describe(leftType.Value)} is in a list of principals");
+    }
+
+    // Quoted on both sides, the values have no type and match no form
+    if (leftType is null || rightType is null || !Term.Forms.Contains(new Form(new Slot(leftField?.Field,
+                                                                                        leftType.Value),
+                                                                               comparison,
+                                                                               new Slot(rightField?.Field,
+                                                                                        rightType.Value))))
+    {
+      throw new InvalidConditionException($"'{text}' is not a supported form; supported forms are: {SupportedForms}");
+    }
+
+    return Term.Create(leftField ?? Quoted(left,
+                                           leftType.Value,
+                                           text),
+                       comparison,
+                       rightField ?? Quoted(right,
+                                            rightType.Value,
+                                            text))!;
   }
 
-  private static Principal ParsePrincipal(string literal)
+  private static FieldOperand? ParseField(Token token)
+    => token.Kind switch
+       {
+         TokenKind.String => null,
+         TokenKind.Identifier => Fields.TryGetValue(token.Text,
+                                                    out var field)
+                                   ? new FieldOperand(field)
+                                   : throw new InvalidConditionException($"Unknown attribute '{token.Text}'; known attributes are: {string.Join(", ", Fields.Keys)}"),
+         _ => throw new InvalidConditionException($"Expected an attribute or a quoted value, found '{token.Text}'"),
+       };
+
+  // A principal is normalized, so that it compares as the stored ones; a partition is kept as written
+  private static Operand Quoted(Token       token,
+                                OperandType type,
+                                string      text)
   {
+    if (type == OperandType.Partition)
+    {
+      return new PartitionOperand(token.Text);
+    }
+
     try
     {
-      return Principal.Parse(literal);
+      return new PrincipalOperand(Principal.Parse(token.Text));
     }
     catch (FormatException e)
     {
-      throw new InvalidConditionException($"\"{literal}\" in session.createdUnder: {e.Message}",
+      throw new InvalidConditionException($"{text}: {e.Message}",
                                           e);
     }
   }
 
-  private static bool OperandIsList(Token token)
-    => token.Kind switch
+  private static string Describe(OperandType type)
+    => type switch
        {
-         TokenKind.String => false,
-         TokenKind.Identifier => AttributeIsList.TryGetValue(token.Text,
-                                                             out var isList)
-                                   ? isList
-                                   : throw new
-                                       InvalidConditionException($"Unknown attribute '{token.Text}'; known attributes are: {string.Join(", ", AttributeIsList.Keys)}"),
-         _ => throw new InvalidConditionException($"Expected an attribute or a quoted value, found '{token.Text}'"),
+         OperandType.Principal  => "a principal",
+         OperandType.Partition  => "a partition",
+         OperandType.Principals => "a list of principals",
+         _                      => throw new ArgumentOutOfRangeException(nameof(type)),
        };
 
   private static string Display(Token token)
