@@ -77,6 +77,11 @@ public static class ForwardedClientCertificate
     }
   }
 
+  /// <summary>
+  ///   Read the text format: elements separated by <c>,</c>, each a list of <c>key=value</c> pairs separated by
+  ///   <c>;</c>. A value holding <c>,</c>, <c>;</c> or <c>=</c> is double-quoted, so the header cannot be split on the
+  ///   delimiters: each value is read up to the delimiter that ends it, then the next pair starts after that delimiter.
+  /// </summary>
   private static List<Element> ParseText(string value)
   {
     var elements = new List<Element>();
@@ -85,10 +90,21 @@ public static class ForwardedClientCertificate
 
     while (true)
     {
-      var key = ReadKey(value,
-                        ref position);
-      var pair = ReadValue(value,
-                           ref position);
+      // The key ends at the first '=' and holds no delimiter nor quote
+      var equal = value.IndexOf('=',
+                                position);
+      if (equal <= position || value.AsSpan(position..equal)
+                                    .IndexOfAny(";,\"") >= 0)
+      {
+        throw new FormatException($"The forwarded client certificate header has a malformed pair at position {position}");
+      }
+
+      var key = value[position..equal];
+      var (pair, end) = equal + 1 < value.Length && value[equal + 1] == '"'
+                          ? ReadQuotedValue(value,
+                                            equal + 1)
+                          : ReadUnquotedValue(value,
+                                              equal + 1);
 
       if (key.Equals("Hash",
                      StringComparison.OrdinalIgnoreCase))
@@ -106,96 +122,99 @@ public static class ForwardedClientCertificate
                          : throw new FormatException("The forwarded client certificate header repeats Cert in an element");
       }
 
-      if (position == value.Length)
+      // end is the position of the delimiter after the value, ',' or ';', or the end of the header
+      if (end == value.Length)
       {
         elements.Add(current);
         return elements;
       }
 
-      if (value[position] == ',')
+      if (value[end] == ',')
       {
         elements.Add(current);
         current = new Element();
       }
 
-      // Skip the delimiter, checked by ReadValue to be ',' or ';'
-      position++;
+      position = end + 1;
     }
   }
 
-  private static string ReadKey(string  value,
-                                ref int position)
+  /// <summary>
+  ///   Read an unquoted value, up to the next <c>;</c> or <c>,</c>
+  /// </summary>
+  /// <returns>The value, and the position of the delimiter after it or the length of the header</returns>
+  private static (string Value, int End) ReadUnquotedValue(string value,
+                                                           int    start)
   {
-    var start = position;
-    while (position < value.Length && value[position] is not ('=' or ';' or ',' or '"'))
+    var end = value.IndexOfAny([';', ','],
+                               start);
+    if (end < 0)
     {
-      position++;
+      end = value.Length;
     }
 
-    if (position == value.Length || value[position] != '=' || position == start)
+    // The key ends at the first '=', so one in the value is unambiguous: Envoy writes By and URI unquoted
+    var quote = value.IndexOf('"',
+                              start,
+                              end - start);
+    if (quote >= 0)
     {
-      throw new FormatException($"The forwarded client certificate header has a malformed pair at position {start}");
+      throw new FormatException($"The forwarded client certificate header has an unquoted value with '\"' at position {quote}");
     }
 
-    var key = value[start..position];
-    position++;
-    return key;
+    return (value[start..end], end);
   }
 
-  private static string ReadValue(string  value,
-                                  ref int position)
+  /// <summary>
+  ///   Read a quoted value starting at its opening quote, up to its closing quote, which must be followed by
+  ///   <c>;</c>, <c>,</c> or the end of the header
+  /// </summary>
+  /// <returns>The unescaped value, and the position of the delimiter after it or the length of the header</returns>
+  private static (string Value, int End) ReadQuotedValue(string value,
+                                                         int    start)
   {
-    var start = position;
+    var builder  = new StringBuilder();
+    var position = start + 1;
 
-    if (position < value.Length && value[position] == '"')
+    while (true)
     {
-      var builder = new StringBuilder();
-      position++;
-      while (true)
+      var next = value.IndexOfAny(['"', '\\'],
+                                  position);
+      if (next < 0)
       {
-        if (position == value.Length)
-        {
-          throw new FormatException($"The forwarded client certificate header has an unterminated quoted value at position {start}");
-        }
-
-        var c = value[position];
-        if (c == '"')
-        {
-          position++;
-          break;
-        }
-
-        // Envoy writes Subject and Issuer as RFC 2253 names, in which a backslash and a quote are escaped by a backslash
-        if (c == '\\' && position + 1 < value.Length && value[position + 1] is '"' or '\\')
-        {
-          position++;
-          c = value[position];
-        }
-
-        builder.Append(c);
-        position++;
+        throw new FormatException($"The forwarded client certificate header has an unterminated quoted value at position {start}");
       }
 
-      if (position < value.Length && value[position] is not (';' or ','))
+      builder.Append(value,
+                     position,
+                     next - position);
+
+      if (value[next] == '"')
       {
-        throw new FormatException($"The forwarded client certificate header has a character after a quoted value at position {position}");
+        position = next + 1;
+        break;
       }
 
-      return builder.ToString();
+      // Envoy writes Subject and Issuer as RFC 2253 names, in which a backslash and a quote are escaped by a backslash.
+      // Any other backslash is kept as is.
+      if (next + 1 < value.Length && value[next + 1] is '"' or '\\')
+      {
+        builder.Append(value[next + 1]);
+        position = next + 2;
+      }
+      else
+      {
+        builder.Append('\\');
+        position = next + 1;
+      }
     }
 
-    while (position < value.Length && value[position] is not (';' or ','))
+    if (position < value.Length && value[position] is not (';' or ','))
     {
-      // The key ends at the first '=', so one in the value is unambiguous: Envoy writes By and URI unquoted
-      if (value[position] == '"')
-      {
-        throw new FormatException($"The forwarded client certificate header has an unquoted value with '{value[position]}' at position {position}");
-      }
-
-      position++;
+      throw new FormatException($"The forwarded client certificate header has a character after a quoted value at position {position}");
     }
 
-    return value[start..position];
+    return (builder.ToString(), position);
   }
 
   private static X509Certificate2 Certificate(Element element)
