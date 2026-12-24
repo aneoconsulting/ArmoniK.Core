@@ -59,4 +59,23 @@ public class SubmitTasksRequestValidatorTest
                           .IsValid,
                 Is.True);
   }
+
+  [Test]
+  public void EmptySessionIdShouldFail()
+  {
+    var sf = new SubmitTasksRequest
+             {
+               TaskCreations =
+               {
+                 new SubmitTasksRequest.Types.TaskCreation
+                 {
+                   PayloadId = "payload_id",
+                 },
+               },
+             };
+
+    Assert.That(validator_.Validate(sf)
+                          .IsValid,
+                Is.False);
+  }
 }

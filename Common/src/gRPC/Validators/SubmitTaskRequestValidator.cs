@@ -30,8 +30,12 @@ public class SubmitTasksRequestValidator : AbstractValidator<SubmitTasksRequest>
   ///   Initializes a validator for <see cref="SubmitTasksRequest" />
   /// </summary>
   public SubmitTasksRequestValidator()
-    => RuleFor(request => request.TaskCreations)
-       .NotNull()
-       .NotEmpty()
-       .WithName(nameof(SubmitTasksRequest.TaskCreations));
+  {
+    RuleFor(request => request.SessionId)
+      .NotEmpty();
+    RuleFor(request => request.TaskCreations)
+      .NotNull()
+      .NotEmpty()
+      .WithName(nameof(SubmitTasksRequest.TaskCreations));
+  }
 }

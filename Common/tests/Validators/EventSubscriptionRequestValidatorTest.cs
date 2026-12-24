@@ -59,11 +59,20 @@ public class EventSubscriptionRequestValidatorTest
                 Is.EqualTo(expected));
   }
 
+  [Test]
+  public void EmptySessionIdShouldFail()
+  {
+    var validation = new EventSubscriptionRequestValidator().TestValidate(new EventSubscriptionRequest());
+
+    validation.ShouldHaveValidationErrorFor(request => request.SessionId);
+  }
+
   public static IEnumerable<TestCaseData> TestCasesTasks()
   {
     TestCaseData CaseTrue(FilterField filterField)
       => new TestCaseData(new EventSubscriptionRequest
                           {
+                            SessionId = "session",
                             TasksFilters = new Filters
                                            {
                                              Or =
@@ -83,6 +92,7 @@ public class EventSubscriptionRequestValidatorTest
     TestCaseData CaseFalse(FilterField filterField)
       => new TestCaseData(new EventSubscriptionRequest
                           {
+                            SessionId = "session",
                             TasksFilters = new Filters
                                            {
                                              Or =
@@ -184,6 +194,7 @@ public class EventSubscriptionRequestValidatorTest
     TestCaseData CaseTrue(Api.gRPC.V1.Results.FilterField filterField)
       => new TestCaseData(new EventSubscriptionRequest
                           {
+                            SessionId = "session",
                             ResultsFilters = new Api.gRPC.V1.Results.Filters
                                              {
                                                Or =
@@ -204,6 +215,7 @@ public class EventSubscriptionRequestValidatorTest
     TestCaseData CaseFalse(Api.gRPC.V1.Results.FilterField filterField)
       => new TestCaseData(new EventSubscriptionRequest
                           {
+                            SessionId = "session",
                             ResultsFilters = new Api.gRPC.V1.Results.Filters
                                              {
                                                Or =

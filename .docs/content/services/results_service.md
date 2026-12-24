@@ -19,7 +19,7 @@ sequenceDiagram
   cp -->>- c: Created results metadata
 ```
 
-The session named by the request must exist: when it does not, the call fails with `NotFound` and no result is created.
+The request must name a session: an empty session id is refused with `InvalidArgument`. The session must also exist: when it does not, the call fails with `NotFound` and no result is created.
 
 ## Create Results
 
@@ -46,7 +46,7 @@ sequenceDiagram
   cp -->>- c: Created results metadata
 ```
 
-The session named by the request must exist: when it does not, the call fails with `NotFound` before any data is stored.
+The request must name a session: an empty session id is refused with `InvalidArgument`. The session must also exist: when it does not, the call fails with `NotFound` before any data is stored.
 
 ## Upload Results Data
 

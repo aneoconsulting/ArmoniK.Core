@@ -212,6 +212,16 @@ public static class ServiceCollectionExt
                .AddValidator<ListPartitionsRequestValidator>()
                .AddValidator<EventSubscriptionRequestValidator>()
                .AddValidator<SubmitTasksRequestValidator>()
+               .AddValidator<GetSessionRequestValidator>()
+               .AddValidator<CancelSessionRequestValidator>()
+               .AddValidator<PauseSessionRequestValidator>()
+               .AddValidator<ResumeSessionRequestValidator>()
+               .AddValidator<CloseSessionRequestValidator>()
+               .AddValidator<PurgeSessionRequestValidator>()
+               .AddValidator<DeleteSessionRequestValidator>()
+               .AddValidator<StopSubmissionRequestValidator>()
+               .AddValidator<CreateResultsMetaDataRequestValidator>()
+               .AddValidator<CreateResultsRequestValidator>()
                .AddGrpcValidation();
 
   /// <summary>
