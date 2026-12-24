@@ -364,6 +364,21 @@ internal class IntegrationGrpcSubmitterServiceTest
   }
 
   [Test]
+  public async Task CancelSessionWithEmptyIdShouldBeInvalid()
+  {
+    helper_ = new GrpcSubmitterServiceHelper(mockSubmitter_.Object);
+    var client = new Api.gRPC.V1.Submitter.Submitter.SubmitterClient(await helper_.CreateChannel()
+                                                                                  .ConfigureAwait(false));
+
+    var ex = Assert.Throws<RpcException>(() => client.CancelSession(new Session()));
+    Assert.That(ex!.StatusCode,
+                Is.EqualTo(StatusCode.InvalidArgument));
+    mockSubmitter_.Verify(submitter => submitter.CancelSession(It.IsAny<string>(),
+                                                               It.IsAny<CancellationToken>()),
+                          Times.Never);
+  }
+
+  [Test]
   [TestCaseSource(typeof(IntegrationGrpcSubmitterServiceTest),
                   nameof(TestCasesTaskTableInternal))]
   public async Task<StatusCode?> CancelTasksThrowsException(ITaskTable taskTable)

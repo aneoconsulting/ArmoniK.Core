@@ -18,6 +18,7 @@
 using System;
 using System.Linq.Expressions;
 
+using ArmoniK.Api.gRPC.V1;
 using ArmoniK.Api.gRPC.V1.Results;
 using ArmoniK.Api.gRPC.V1.Sessions;
 
@@ -89,3 +90,8 @@ public sealed class CreateResultsMetaDataRequestValidator() : SessionIdValidator
 ///   Validator for <see cref="CreateResultsRequest" />
 /// </summary>
 public sealed class CreateResultsRequestValidator() : SessionIdValidator<CreateResultsRequest>(r => r.SessionId);
+
+/// <summary>
+///   Validator for <see cref="Session" />, the request of <c>Submitter.CancelSession</c>
+/// </summary>
+public sealed class SessionValidator() : SessionIdValidator<Session>(r => r.Id);

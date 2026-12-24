@@ -1238,6 +1238,50 @@ public class AuthorizationEnforcerTestBase
   }
 
   [Test]
+  public async Task AnEmptySessionIdNamesNoSession()
+  {
+    if (RunTests)
+    {
+      // Refused before the enforcer by the validation of the request; the enforcer reads it as naming nothing
+      await GetSession(Stranger,
+                       "")
+        .ConfigureAwait(false);
+      Assert.That(audit_!.Messages.Count(message => message.Contains("Allow")),
+                  Is.EqualTo(1));
+    }
+  }
+
+  [Test]
+  public async Task ResultsNamedNextToAnEmptySessionIdAreDecidedOnTheirOwnSession()
+  {
+    if (RunTests)
+    {
+      SubmitTasksRequest Submit(string payload)
+        => new()
+           {
+             SessionId = "",
+             TaskCreations =
+             {
+               new SubmitTasksRequest.Types.TaskCreation
+               {
+                 PayloadId = payload,
+               },
+             },
+           };
+
+      await Authorize(Alice,
+                      nameof(GrpcTasksService),
+                      nameof(GrpcTasksService.SubmitTasks),
+                      Submit("r-alice"))
+        .ConfigureAwait(false);
+      Assert.ThrowsAsync<ResultNotFoundException>(() => Authorize(Alice,
+                                                                  nameof(GrpcTasksService),
+                                                                  nameof(GrpcTasksService.SubmitTasks),
+                                                                  Submit("r-other")));
+    }
+  }
+
+  [Test]
   public void ARequestNamingOnlyEmptyIdsIsAnsweredLikeAMissingResult()
   {
     if (RunTests)

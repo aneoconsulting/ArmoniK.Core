@@ -222,6 +222,7 @@ public static class ServiceCollectionExt
                .AddValidator<StopSubmissionRequestValidator>()
                .AddValidator<CreateResultsMetaDataRequestValidator>()
                .AddValidator<CreateResultsRequestValidator>()
+               .AddValidator<SessionValidator>()
                .AddGrpcValidation();
 
   /// <summary>
