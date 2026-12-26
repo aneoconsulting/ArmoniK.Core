@@ -48,7 +48,7 @@ jobs:
         persist-credentials: false
 
     - name: Install trivy
-      uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
+      uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2
       with:
         tool: trivy
         fallback: none
