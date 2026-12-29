@@ -43,33 +43,49 @@ public class ConditionTests
   private static readonly Principal Bob            = Principal.Parse("oid:bob");
 
   [TestCase("session.owner == request.caller",
-            typeof(OwnerIsCaller))]
+            "session.owner == request.caller")]
   [TestCase("\"role:team\" in session.createdUnder",
-            typeof(LiteralInCreatedUnder))]
+            "\"P\" in session.createdUnder")]
   [TestCase("grant.principal in session.createdUnder",
-            typeof(GrantPrincipalInCreatedUnder))]
+            "grant.principal in session.createdUnder")]
   [TestCase("request.caller in session.sharedWith",
-            typeof(CallerInSharedWith))]
-  [TestCase("request.caller in session.delegatedTo",
-            typeof(CallerInDelegatedTo))]
+            "request.caller in session.sharedWith")]
   [TestCase("grant.principal in session.sharedWith",
-            typeof(GrantPrincipalInSharedWith))]
+            "grant.principal in session.sharedWith")]
+  [TestCase("request.caller in session.delegatedTo",
+            "request.caller in session.delegatedTo")]
   [TestCase("grant.principal in session.delegatedTo",
-            typeof(GrantPrincipalInDelegatedTo))]
+            "grant.principal in session.delegatedTo")]
   [TestCase("request.partition == \"research\"",
-            typeof(PartitionIs))]
+            "request.partition == \"Q\"")]
   public void EachFormParses(string text,
-                             Type   term)
+                             string form)
   {
     var condition = Condition.Parse(text);
 
     Assert.That(condition.Terms,
                 Has.Count.EqualTo(1));
-    Assert.That(condition.Terms[0],
-                Is.TypeOf(term));
+    Assert.That(condition.Terms[0]
+                         .Form.ToString(),
+                Is.EqualTo(form));
     Assert.That(condition.ToString(),
                 Is.EqualTo(text));
   }
+
+  [Test]
+  public void TheFormsAreThoseOfTheAccessModel()
+    => Assert.That(Term.Forms.Select(form => form.ToString()),
+                   Is.EqualTo(new[]
+                              {
+                                "session.owner == request.caller",
+                                "\"P\" in session.createdUnder",
+                                "grant.principal in session.createdUnder",
+                                "request.caller in session.sharedWith",
+                                "grant.principal in session.sharedWith",
+                                "request.caller in session.delegatedTo",
+                                "grant.principal in session.delegatedTo",
+                                "request.partition == \"Q\"",
+                              }));
 
   [TestCase("session.owner==request.caller&&grant.principal in session.createdUnder",
             "session.owner == request.caller && grant.principal in session.createdUnder")]
@@ -86,6 +102,10 @@ public class ConditionTests
   [TestCase("session.owner == \"oid:alice\"",
             "not a supported form")]
   [TestCase("\"a\" == \"a\"",
+            "not a supported form")]
+  [TestCase("request.caller in session.createdUnder",
+            "not a supported form")]
+  [TestCase("\"role:team\" in session.sharedWith",
             "not a supported form")]
   [TestCase("session.createdUnder == request.caller",
             "use 'in'")]
@@ -124,7 +144,13 @@ public class ConditionTests
   [TestCase("request.partition == 'q'",
             "Unexpected '''")]
   [TestCase("request.partition in session.createdUnder",
-            "not a supported form")]
+            "tests whether a partition is in a list of principals")]
+  [TestCase("request.partition == request.caller",
+            "compares a partition with a principal")]
+  [TestCase("session.owner == request.partition",
+            "compares a principal with a partition")]
+  [TestCase("request.caller in \"role:team\"",
+            "list on the right")]
   public void TextsOutsideTheGrammarAreRefused(string text,
                                                string message)
     => Assert.That(() => Condition.Parse(text),
@@ -237,12 +263,37 @@ public class ConditionTests
   }
 
   [Test]
+  public void OnlyTheFormsOfTheAccessModelCanBeBuilt()
+  {
+    Assert.That(Term.Create(new FieldOperand(Field.SessionOwner),
+                            Comparison.Equal,
+                            new FieldOperand(Field.RequestCaller)),
+                Is.Not.Null);
+    Assert.That(Term.Create(new FieldOperand(Field.RequestCaller),
+                            Comparison.In,
+                            new FieldOperand(Field.SessionCreatedUnder)),
+                Is.Null);
+    Assert.That(Term.Create(new FieldOperand(Field.RequestCaller),
+                            Comparison.Equal,
+                            new FieldOperand(Field.SessionOwner)),
+                Is.Null);
+    Assert.That(Term.Create(new PrincipalOperand(Principal.Parse("role:team")),
+                            Comparison.Equal,
+                            new PrincipalOperand(Principal.Parse("role:team"))),
+                Is.Null);
+    Assert.That(Term.Create(new FieldOperand(Field.RequestPartition),
+                            Comparison.Equal,
+                            new PrincipalOperand(Principal.Parse("role:team"))),
+                Is.Null);
+  }
+
+  [Test]
   public void APrincipalLiteralIsNormalized()
   {
     var condition = Condition.Parse("\"role:e\u0301quipe\" in session.createdUnder");
 
-    Assert.That(condition.Terms[0],
-                Is.EqualTo(new LiteralInCreatedUnder(Principal.Parse("role:\u00E9quipe"))));
+    Assert.That(condition.Terms[0].Left,
+                Is.EqualTo(new PrincipalOperand(Principal.Parse("role:\u00E9quipe"))));
     Assert.That(condition.Eval(new SessionFacts(null,
                                                 [Principal.Parse("role:\u00E9quipe")],
                                                 [],
@@ -256,8 +307,8 @@ public class ConditionTests
   [Test]
   public void APartitionLiteralIsNotNormalized()
     => Assert.That(Condition.Parse("request.partition == \"e\u0301\"")
-                            .Terms[0],
-                   Is.EqualTo(new PartitionIs("e\u0301")));
+                            .Terms[0].Right,
+                   Is.EqualTo(new PartitionOperand("e\u0301")));
 
   [Test]
   public void ASessionWithoutOwnerIsOwnedByNobody()
@@ -270,6 +321,16 @@ public class ConditionTests
                                                    null),
                                   GrantPrincipal),
                    Is.False);
+
+  /// <summary>
+  ///   <see cref="EvaluationAndPredicateAgreeOnEverySession" /> only checks the forms of <see cref="TermTexts" />: a
+  ///   form missing there could be evaluated without being translated, and hide sessions from the listings
+  /// </summary>
+  [Test]
+  public void EveryFormIsCheckedAgainstItsPredicate()
+    => Assert.That(TermTexts.Select(text => Condition.Parse(text)
+                                                     .Terms[0].Form),
+                   Is.EquivalentTo(Term.Forms));
 
   /// <summary>
   ///   Every session term depends on one fact. Enumerating every assignment of the facts covers every session a

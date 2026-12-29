@@ -98,10 +98,9 @@ public static class GrantValidator
                    set,
                    condition);
 
-    if (principal.Kind == PrincipalKind.Everyone &&
-        condition.Terms.FirstOrDefault(term => term is GrantPrincipalInCreatedUnder or GrantPrincipalInSharedWith or GrantPrincipalInDelegatedTo) is
+    if (principal.Kind == PrincipalKind.Everyone && condition.Terms.FirstOrDefault(term => term.Reads(Field.GrantPrincipal)) is
         {
-        } grantTerm && !condition.Terms.Any(term => term is OwnerIsCaller or CallerInSharedWith or CallerInDelegatedTo))
+        } grantTerm && !condition.Terms.Any(term => term.Reads(Field.RequestCaller)))
     {
       throw Refuse(definition,
                    InvalidGrantKind.Overreaching,
@@ -148,9 +147,7 @@ public static class GrantValidator
       return;
     }
 
-    var partitions = condition.Terms.OfType<PartitionIs>()
-                              .Select(term => term.Partition)
-                              .Distinct()
+    var partitions = condition.Partitions.Distinct()
                               .ToList();
 
     if (partitions.Count > 1)
