@@ -130,22 +130,17 @@ internal static class ConditionParser
     }
 
     // Quoted on both sides, the values have no type and match no form
-    if (leftType is null || rightType is null || !Term.Forms.Contains(new Form(new Slot(leftField?.Field,
-                                                                                        leftType.Value),
-                                                                               comparison,
-                                                                               new Slot(rightField?.Field,
-                                                                                        rightType.Value))))
-    {
-      throw new InvalidConditionException($"'{text}' is not a supported form; supported forms are: {SupportedForms}");
-    }
+    var term = leftType is null || rightType is null
+                 ? null
+                 : Term.Create(leftField ?? Quoted(left,
+                                                   leftType.Value,
+                                                   text),
+                               comparison,
+                               rightField ?? Quoted(right,
+                                                    rightType.Value,
+                                                    text));
 
-    return Term.Create(leftField ?? Quoted(left,
-                                           leftType.Value,
-                                           text),
-                       comparison,
-                       rightField ?? Quoted(right,
-                                            rightType.Value,
-                                            text))!;
+    return term ?? throw new InvalidConditionException($"'{text}' is not a supported form; supported forms are: {SupportedForms}");
   }
 
   private static FieldOperand? ParseField(Token token)

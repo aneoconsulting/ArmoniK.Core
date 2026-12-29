@@ -43,33 +43,49 @@ public class ConditionTests
   private static readonly Principal Bob            = Principal.Parse("oid:bob");
 
   [TestCase("session.owner == request.caller",
-            0)]
+            "session.owner == request.caller")]
   [TestCase("\"role:team\" in session.createdUnder",
-            1)]
+            "\"P\" in session.createdUnder")]
   [TestCase("grant.principal in session.createdUnder",
-            2)]
+            "grant.principal in session.createdUnder")]
   [TestCase("request.caller in session.sharedWith",
-            3)]
+            "request.caller in session.sharedWith")]
   [TestCase("grant.principal in session.sharedWith",
-            4)]
+            "grant.principal in session.sharedWith")]
   [TestCase("request.caller in session.delegatedTo",
-            5)]
+            "request.caller in session.delegatedTo")]
   [TestCase("grant.principal in session.delegatedTo",
-            6)]
+            "grant.principal in session.delegatedTo")]
   [TestCase("request.partition == \"research\"",
-            7)]
+            "request.partition == \"Q\"")]
   public void EachFormParses(string text,
-                             int    form)
+                             string form)
   {
     var condition = Condition.Parse(text);
 
     Assert.That(condition.Terms,
                 Has.Count.EqualTo(1));
-    Assert.That(condition.Terms[0].Form,
-                Is.EqualTo(Term.Forms[form]));
+    Assert.That(condition.Terms[0]
+                         .Form.ToString(),
+                Is.EqualTo(form));
     Assert.That(condition.ToString(),
                 Is.EqualTo(text));
   }
+
+  [Test]
+  public void TheFormsAreThoseOfTheAccessModel()
+    => Assert.That(Term.Forms.Select(form => form.ToString()),
+                   Is.EqualTo(new[]
+                              {
+                                "session.owner == request.caller",
+                                "\"P\" in session.createdUnder",
+                                "grant.principal in session.createdUnder",
+                                "request.caller in session.sharedWith",
+                                "grant.principal in session.sharedWith",
+                                "request.caller in session.delegatedTo",
+                                "grant.principal in session.delegatedTo",
+                                "request.partition == \"Q\"",
+                              }));
 
   [TestCase("session.owner==request.caller&&grant.principal in session.createdUnder",
             "session.owner == request.caller && grant.principal in session.createdUnder")]
@@ -86,6 +102,10 @@ public class ConditionTests
   [TestCase("session.owner == \"oid:alice\"",
             "not a supported form")]
   [TestCase("\"a\" == \"a\"",
+            "not a supported form")]
+  [TestCase("request.caller in session.createdUnder",
+            "not a supported form")]
+  [TestCase("\"role:team\" in session.sharedWith",
             "not a supported form")]
   [TestCase("session.createdUnder == request.caller",
             "use 'in'")]
@@ -301,6 +321,16 @@ public class ConditionTests
                                                    null),
                                   GrantPrincipal),
                    Is.False);
+
+  /// <summary>
+  ///   <see cref="EvaluationAndPredicateAgreeOnEverySession" /> only checks the forms of <see cref="TermTexts" />: a
+  ///   form missing there could be evaluated without being translated, and hide sessions from the listings
+  /// </summary>
+  [Test]
+  public void EveryFormIsCheckedAgainstItsPredicate()
+    => Assert.That(TermTexts.Select(text => Condition.Parse(text)
+                                                     .Terms[0].Form),
+                   Is.EquivalentTo(Term.Forms));
 
   /// <summary>
   ///   Every session term depends on one fact. Enumerating every assignment of the facts covers every session a

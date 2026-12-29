@@ -111,13 +111,13 @@ public sealed record Slot(Field?      Field,
   /// </summary>
   /// <returns>The text of the slot</returns>
   public override string ToString()
-    => Field is
+    => (Field, Type) switch
        {
-       } field
-         ? FieldOperand.Names[field]
-         : Type == OperandType.Partition
-           ? "\"Q\""
-           : "\"P\"";
+         ({
+          } field, _) => FieldOperand.Names[field],
+         (null, OperandType.Partition) => "\"Q\"",
+         _                             => "\"P\"",
+       };
 }
 
 /// <summary>
@@ -323,9 +323,9 @@ public sealed record Term
   /// <param name="comparison">The comparison</param>
   /// <param name="right">The right operand</param>
   /// <returns>The term, null when it has none of the forms of <see cref="Forms" /></returns>
-  public static Term? Create(Operand    left,
-                             Comparison comparison,
-                             Operand    right)
+  internal static Term? Create(Operand    left,
+                               Comparison comparison,
+                               Operand    right)
   {
     var term = new Term(left,
                         comparison,
@@ -401,7 +401,7 @@ public sealed record Term
   /// <param name="caller">Value of the principal of the caller</param>
   /// <param name="grantPrincipal">Value of the principal of the grant being evaluated</param>
   /// <typeparam name="TSession">The stored session type</typeparam>
-  /// <returns>The boolean expression; a term reading no session field holds on no session</returns>
+  /// <returns>The boolean expression; a term reading the partition of the request holds on no session</returns>
   internal Expression SessionExpression<TSession>(SessionFields<TSession> fields,
                                                   ParameterExpression     session,
                                                   string                  caller,
@@ -433,8 +433,14 @@ public sealed record Term
                                                   grantPrincipal));
     }
 
-    // The partition of the request is not stored with the session
-    return Expression.Constant(false);
+    if (ReadsPartition)
+    {
+      // The partition of the request is not stored with the session
+      return Expression.Constant(false);
+    }
+
+    // A form added without its translation must not silently hide sessions from the listings
+    throw new UnreachableException($"'{Form}' has no translation to a session predicate");
   }
 
   /// <inheritdoc />
